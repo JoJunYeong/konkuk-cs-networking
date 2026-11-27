@@ -7,12 +7,12 @@
     <meta name="theme-color" content="#147d59" />
     <title>관리자 · KU meet</title>
     <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./assets/admin.css?v=20261118-participation" />
+    <link rel="stylesheet" href="./assets/admin.css?v=20261127-archive" />
     <script src="./config/site.config.js?v=20260908-countdown"></script>
     <script src="./config/firebase.config.js?v=20260907-meet"></script>
     <script src="./assets/registration-time.js?v=20260908-countdown"></script>
     <script src="./assets/registration-fees.js?v=20260907-fees"></script>
-    <script type="module" src="./assets/admin.js?v=20261127-history-mask"></script>
+    <script type="module" src="./assets/admin.js?v=20261127-archive"></script>
   </head>
   <body>
     <a class="skip-link" href="#admin-main">본문으로 건너뛰기</a>
@@ -91,6 +91,8 @@
                     <label><span>정원 <b aria-hidden="true">*</b></span><input name="capacity" type="number" min="1" max="999" required /></label>
                   </div>
                   <label><span>상세 장소 안내</span><input name="locationNotice" placeholder="정확한 장소는 입금 확인 후 연락처로 안내합니다." /></label>
+                  <label><span>행사 종료 일시</span><input name="eventEndAt" type="datetime-local" step="60" /><small>한국 시간 기준. 비워두면 행사 날짜와 진행 시간의 ‘22:00 종료’ 같은 표기를 사용합니다.</small></label>
+                  <label class="checkbox-label"><input name="excludeFromHistory" type="checkbox" /><span>종료 후 지난 모임 자동 추가에서 제외</span></label>
                 </section>
 
                 <section class="editor-card" aria-labelledby="payment-heading">
@@ -166,7 +168,15 @@
         <section id="history-panel" data-admin-panel="history" role="tabpanel" aria-labelledby="tab-history" hidden>
           <div class="record-toolbar editor-card"><label><span>지난 모임 선택</span><select id="history-select"></select></label><div><button class="admin-button" id="add-history" type="button">+ 기록 추가</button><button class="admin-button admin-button--danger" id="delete-history" type="button">기록 삭제</button></div></div>
           <form id="history-form" class="editor-form" novalidate>
-            <section class="editor-card"><h2>지난 모임 기록</h2><input name="id" type="hidden" /><div class="form-grid form-grid--three"><label><span>회차</span><input name="sequence" type="number" min="1" required /></label><label><span>날짜</span><input name="date" type="date" required /></label><label><span>참여 인원</span><input name="attendees" type="number" min="0" max="999" required /></label></div><label><span>행사 제목</span><input name="title" required /></label><label><span>장소</span><input name="venue" required /></label><label><span>모임 설명</span><textarea name="summary" rows="3" required></textarea></label><label><span>주요 순서</span><input name="highlights" placeholder="자기소개, 선배 이야기, 자유 대화" /></label><label><span>기록에 남길 내용</span><textarea name="learning" rows="3"></textarea></label><p class="field-note">사이트에 공개됩니다. 참가자 이름·연락처·계좌번호는 적지 마세요.</p></section>
+            <section class="editor-card"><h2>지난 모임 기록</h2><input name="id" type="hidden" /><div class="form-grid form-grid--three"><label><span>회차</span><input name="sequence" type="number" min="1" required /></label><label><span>날짜</span><input name="date" type="date" required /></label><label><span>실제 참여 인원</span><input name="attendees" type="number" min="0" max="999" placeholder="집계 전" /></label></div><label><span>행사 제목</span><input name="title" required /></label><label><span>장소</span><input name="venue" required /></label><label><span>모임 설명</span><textarea name="summary" rows="3" required></textarea></label><label><span>주요 순서</span><input name="highlights" placeholder="자기소개, 선배 이야기, 자유 대화" /></label><label><span>기록에 남길 내용</span><textarea name="learning" rows="3"></textarea></label><p class="field-note">사이트에 공개됩니다. 참가자 이름·연락처·계좌번호는 적지 마세요.</p></section>
+            <section class="editor-card" aria-labelledby="history-photo-heading">
+              <h2 id="history-photo-heading">대표 사진</h2>
+              <img id="history-photo-preview" class="history-photo-preview" alt="지난 모임 대표 사진 미리보기" hidden />
+              <label><span>사진 파일</span><input id="history-photo-file" type="file" accept="image/jpeg,image/png,image/webp" aria-describedby="history-photo-help" /></label>
+              <p id="history-photo-help" class="field-note">웹 공개에 동의한 참석자만 나온 사진을 선택해 주세요. JPG, PNG, WebP 파일 1장, 최대 20MB입니다.</p>
+              <p id="history-photo-status" class="field-note" role="status" hidden></p>
+              <button id="remove-history-photo" class="admin-button admin-button--danger history-photo-remove" type="button" hidden>사진 제거</button>
+            </section>
             <div class="save-bar"><div><strong id="history-save-state" role="status">변경 사항 없음</strong><small>저장하면 지난 모임에 반영됩니다.</small></div><button class="admin-button admin-button--primary" id="save-history" type="submit" disabled>기록 저장</button></div>
           </form>
           <section class="editor-card participation-roster" aria-labelledby="history-roster-heading">

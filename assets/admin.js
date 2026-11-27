@@ -9,6 +9,7 @@ import {
   signOut,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
 import {
+  Bytes,
   collection,
   connectFirestoreEmulator,
   deleteField,
@@ -20,6 +21,7 @@ import {
   serverTimestamp,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+import { automaticArchiveRecord, mergeArchiveRecords, prepareArchivePhoto } from "./admin-archive.js?v=20261127-archive";
 import {
   maskParticipantName,
   participantKey,
@@ -88,6 +90,10 @@ const rememberLogin = setPersistence(auth, browserLocalPersistence).catch(() => 
 const state = {
   events: clone(sourceConfig.events),
   history: { schemaVersion: 1, sourceNote: "", events: [] },
+  historyRecords: [],
+  historyUploads: new Map(),
+  historyPhotoPreview: null,
+  historyPhotoRead: 0,
   selectedEventId: sourceConfig.events[0]?.id || "",
   selectedHistoryId: "",
   selectedRegistrationEventId: sourceConfig.events.find((event) => event.featured)?.id || sourceConfig.events[0]?.id || "",
@@ -124,6 +130,10 @@ const elements = {
   matchStatus: $("#match-status"),
   historySelect: $("#history-select"),
   historyForm: $("#history-form"),
+  historyPhotoFile: $("#history-photo-file"),
+  historyPhotoPreview: $("#history-photo-preview"),
+  historyPhotoStatus: $("#history-photo-status"),
+  removeHistoryPhoto: $("#remove-history-photo"),
 };
 
 function showLoginMessage(message) {
@@ -178,7 +188,12 @@ function updateDirtyStatus() {
   $("#save-events").disabled = busy || !state.eventsDirty || !state.ready;
   $("#discard-event-changes").disabled = busy || !state.eventsDirty;
   $("#history-save-state").textContent = state.historyDirty ? "저장하지 않은 변경 사항이 있습니다" : "변경 사항 없음";
-  $("#save-history").disabled = elements.historyForm.dataset.busy === "true" || !state.historyDirty || !state.ready;
+  const historyBusy = elements.historyForm.dataset.busy === "true" || !state.ready;
+  $("#save-history").disabled = historyBusy || !state.historyDirty;
+  elements.historySelect.disabled = historyBusy;
+  $("#add-history").disabled = historyBusy;
+  $("#delete-history").disabled = historyBusy || !state.history.events.includes(currentHistory());
+  $("#reload-dashboard").disabled = historyBusy || elements.eventForm.dataset.busy === "true";
 }
 
 function markEventDirty() {
@@ -212,14 +227,16 @@ async function readPayload(name) {
   return JSON.parse(payload);
 }
 
-async function writePayload(name, payload) {
+async function writePayload(name, payload, writeRelated) {
   const serialized = JSON.stringify(payload);
+  const previousPayload = state.remotePayloads[name];
   await runTransaction(db, async (transaction) => {
     const snapshot = await transaction.get(documentRef(name));
-    if ((snapshot.data()?.payload || null) !== state.remotePayloads[name]) {
+    if ((snapshot.data()?.payload || null) !== previousPayload) {
       throw new Error("다른 창에서 변경한 내용이 있습니다. 새로고침으로 최신 내용을 확인한 뒤 저장해 주세요.");
     }
     transaction.set(documentRef(name), { payload: serialized, updatedAt: serverTimestamp(), updatedBy: runtime.adminUsername });
+    writeRelated?.(transaction);
   });
   state.remotePayloads[name] = serialized;
 }
@@ -298,6 +315,7 @@ async function loadDashboardData() {
     ? mergeEventCollections(clone(sourceConfig.events), managedEvents)
     : clone(sourceConfig.events);
   state.history = managedHistory?.events ? managedHistory : staticHistory;
+  state.historyUploads.clear();
 
   if (!managedEvents) await writePayload("events", state.events);
   if (!managedHistory) await writePayload("history", state.history);
@@ -558,6 +576,8 @@ function renderEventForm() {
   const amounts = feeAmounts(event);
   participantTypes.forEach((type) => setValue(elements.eventForm, `${type}PaymentAmount`, amounts[type] || ""));
   setValue(elements.eventForm, "registrationDeadline", toInputValue(event.registrationDeadline));
+  setValue(elements.eventForm, "eventEndAt", toInputValue(event.eventEndAt));
+  setValue(elements.eventForm, "excludeFromHistory", event.excludeFromHistory);
   elements.eventForm.elements.registrationDeadline.setCustomValidity(
     event.registrationDeadline && !Number.isFinite(deadlineMillis(event.registrationDeadline)) ? "접수 마감 날짜와 시간을 다시 설정해 주세요." : "",
   );
@@ -604,6 +624,18 @@ function collectEventForm() {
   event.featured = elements.eventForm.elements.featured.checked;
   event.agenda = collectAgendaRows();
   event.registrationDeadline = fromInputValue(value(elements.eventForm, "registrationDeadline"));
+  const endInput = value(elements.eventForm, "eventEndAt");
+  if (endInput) {
+    try {
+      event.eventEndAt = fromInputValue(endInput);
+    } catch (_error) {
+      throw new Error("행사 종료 날짜와 시간을 확인해 주세요.");
+    }
+  } else {
+    delete event.eventEndAt;
+  }
+  if (elements.eventForm.elements.excludeFromHistory.checked) event.excludeFromHistory = true;
+  else delete event.excludeFromHistory;
   if (JSON.stringify(event) !== before) event.revision = Date.now();
   if (event.id !== previousId) state.selectedEventId = event.id;
 }
@@ -764,6 +796,10 @@ async function saveEvents(event) {
     state.eventsDirty = false;
     renderEventSelect();
     renderRegistrationEventSelect();
+    if (elements.historyForm.dataset.busy !== "true") {
+      collectHistoryForm();
+      renderHistorySelect();
+    }
     const saved = currentEvent();
     showSyncStatus(`${saved?.quarter || "행사"} 설정을 저장했습니다. 사이트에 반영되었습니다.`);
   } catch (error) {
@@ -1274,12 +1310,15 @@ async function resolveRefund(registrationId, outcome) {
 }
 
 function currentHistory() {
-  return state.history.events.find((event) => event.id === state.selectedHistoryId) || null;
+  return state.historyRecords.find((event) => event.id === state.selectedHistoryId) || null;
 }
 
 function renderHistorySelect() {
+  state.historyRecords = mergeArchiveRecords(state.history.events, state.savedEvents);
+  if (!currentHistory()) state.selectedHistoryId = state.historyRecords[0]?.id || "";
+
   elements.historySelect.replaceChildren();
-  state.history.events.forEach((event) => {
+  state.historyRecords.forEach((event) => {
     const option = document.createElement("option");
     option.value = event.id;
     option.textContent = `${event.date} · ${event.title}`;
@@ -1293,7 +1332,9 @@ function renderHistoryForm() {
   const event = currentHistory();
   renderParticipationRoster("history", event?.id);
   $$('input, textarea', elements.historyForm).forEach((control) => { control.disabled = !event; if (!event) control.value = ""; });
-  $("#delete-history").disabled = !event;
+  $("#delete-history").disabled = !state.history.events.includes(event);
+  elements.historyPhotoFile.value = "";
+  renderHistoryPhoto(event);
   if (!event) return;
   ["id", "sequence", "date", "attendees", "title", "venue", "summary", "learning"].forEach((name) => {
     setValue(elements.historyForm, name, event[name]);
@@ -1304,30 +1345,124 @@ function renderHistoryForm() {
 function collectHistoryForm() {
   const event = currentHistory();
   if (!event) return;
-  const previousId = event.id;
-  ["id", "date", "title", "venue", "summary", "learning"].forEach((name) => {
-    event[name] = value(elements.historyForm, name);
+  const edited = { ...event };
+  ["date", "title", "venue", "summary", "learning"].forEach((name) => {
+    edited[name] = value(elements.historyForm, name);
   });
-  event.sequence = Number(elements.historyForm.elements.sequence.value) || 1;
-  event.attendees = Number(elements.historyForm.elements.attendees.value) || 0;
-  event.highlights = value(elements.historyForm, "highlights")
+  edited.sequence = Number(elements.historyForm.elements.sequence.value) || 1;
+  const attendees = value(elements.historyForm, "attendees");
+  if (attendees) edited.attendees = Number(attendees);
+  else delete edited.attendees;
+  edited.highlights = value(elements.historyForm, "highlights")
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
-  if (event.id !== previousId) state.selectedHistoryId = event.id;
+  if (JSON.stringify(edited) !== JSON.stringify(event)) {
+    Object.assign(event, edited);
+    if (!attendees) delete event.attendees;
+    keepHistoryEdit(event);
+  }
+  return event;
+}
+
+function keepHistoryEdit(event) {
+  if (!state.history.events.includes(event)) state.history.events.push(event);
+  markHistoryDirty();
+}
+
+function setHistoryPhotoStatus(message, isError = false) {
+  const status = elements.historyPhotoStatus;
+  status.textContent = message;
+  status.classList.toggle("is-error", isError);
+  status.hidden = !message;
+}
+
+function clearHistoryPhotoPreview() {
+  state.historyPhotoRead += 1;
+  if (state.historyPhotoPreview) URL.revokeObjectURL(state.historyPhotoPreview);
+  state.historyPhotoPreview = null;
+  elements.historyPhotoPreview.hidden = true;
+  elements.historyPhotoPreview.removeAttribute("src");
+  setHistoryPhotoStatus("");
+}
+
+function showHistoryPhoto(blob) {
+  state.historyPhotoPreview = URL.createObjectURL(blob);
+  elements.historyPhotoPreview.src = state.historyPhotoPreview;
+  elements.historyPhotoPreview.hidden = false;
+}
+
+async function renderHistoryPhoto(event) {
+  clearHistoryPhotoPreview();
+  const photoId = event?.photoId;
+  elements.removeHistoryPhoto.hidden = !photoId;
+  if (!photoId) return;
+  const draft = state.historyUploads.get(photoId);
+  if (draft) {
+    showHistoryPhoto(draft.photo);
+    setHistoryPhotoStatus("사진을 올리려면 기록을 저장해 주세요.");
+    return;
+  }
+  const read = state.historyPhotoRead;
+  try {
+    const snapshot = await getDoc(doc(db, "historyPhotos", photoId));
+    if (read !== state.historyPhotoRead) return;
+    const jpeg = snapshot.data()?.jpeg;
+    if (!jpeg) throw new Error("archive_photo_missing");
+    showHistoryPhoto(new Blob([jpeg.toUint8Array()], { type: "image/jpeg" }));
+  } catch (_error) {
+    if (read === state.historyPhotoRead) setHistoryPhotoStatus("저장된 사진을 불러오지 못했습니다.", true);
+  }
+}
+
+async function stageHistoryPhoto() {
+  const file = elements.historyPhotoFile.files[0];
+  elements.historyPhotoFile.value = "";
+  const event = currentHistory();
+  if (!file || !event || !state.ready || elements.historyForm.dataset.busy === "true") return;
+
+  setBusy(elements.historyForm, true);
+  updateDirtyStatus();
+  setHistoryPhotoStatus("사진을 준비하고 있습니다.");
+  try {
+    const photo = await prepareArchivePhoto(file);
+    const jpeg = Bytes.fromUint8Array(new Uint8Array(await photo.arrayBuffer()));
+    if (!state.ready || currentHistory() !== event) return;
+    collectHistoryForm();
+    const id = doc(collection(db, "historyPhotos")).id;
+    state.historyUploads.delete(event.photoId);
+    state.historyUploads.set(id, { photo, jpeg });
+    event.photoId = id;
+    keepHistoryEdit(event);
+    renderHistoryPhoto(event);
+  } catch (error) {
+    setHistoryPhotoStatus(error?.message || "사진을 준비하지 못했습니다.", true);
+  } finally {
+    setBusy(elements.historyForm, false);
+    updateDirtyStatus();
+  }
+}
+
+function removeHistoryPhoto() {
+  const event = collectHistoryForm();
+  if (!event?.photoId) return;
+  state.historyUploads.delete(event.photoId);
+  delete event.photoId;
+  keepHistoryEdit(event);
+  renderHistoryPhoto(event);
+  setHistoryPhotoStatus("기록을 저장하면 사진이 제거됩니다.");
 }
 
 function addHistory() {
   collectHistoryForm();
-  const sequence = Math.max(0, ...state.history.events.map((event) => Number(event.sequence) || 0)) + 1;
+  const sequence = Math.max(0, ...state.historyRecords.map((event) => Number(event.sequence) || 0)) + 1;
   const year = new Date().getFullYear();
   const event = {
     id: `networking-day-${year}-${String(sequence).padStart(2, "0")}`,
     sequence,
-    date: new Date().toISOString().slice(0, 10),
+    date: toInputValue(new Date().toISOString()).slice(0, 10),
     title: `${year}년 제${sequence}회 Networking Day`,
     venue: "",
-    attendees: 0,
     summary: "",
     highlights: [],
     learning: "",
@@ -1341,7 +1476,15 @@ function addHistory() {
 
 async function deleteHistory() {
   const event = currentHistory();
-  if (!event || !await confirmAction({ title: "지난 모임 기록 삭제", message: `${event.title} 기록을 삭제할까요? 기록을 저장하면 사이트에 반영됩니다.`, confirmLabel: "삭제", danger: true })) return;
+  if (!state.history.events.includes(event)) return;
+  const source = state.savedEvents.find((item) => item.id === event.id);
+  const returnsToSchedule = source && automaticArchiveRecord(source);
+  const message = returnsToSchedule
+    ? `${event.title} 기록에 추가한 내용을 지울까요? 저장하면 행사 일정만 표시됩니다.`
+    : `${event.title} 기록을 삭제할까요? 기록을 저장하면 사이트에 반영됩니다.`;
+  if (!await confirmAction({ title: "지난 모임 기록 삭제", message, confirmLabel: "삭제", danger: true })) return;
+  if (currentHistory() !== event || !state.ready) return;
+  state.historyUploads.delete(event.photoId);
   state.history.events = state.history.events.filter((item) => item !== event);
   state.selectedHistoryId = state.history.events[0]?.id || "";
   renderHistorySelect();
@@ -1350,33 +1493,58 @@ async function deleteHistory() {
 }
 
 function validatePublicHistory() {
-  const serialized = JSON.stringify(state.history.events);
+  const serialized = JSON.stringify(state.history.events.map(({ photoId, ...event }) => event));
   if (/\b\d{7,}\b/.test(serialized)) throw new Error("7자리 이상 이어진 숫자가 있습니다. 연락처나 계좌번호인지 확인해 주세요.");
   if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(serialized)) throw new Error("이메일 주소는 지난 기록에 공개하지 않습니다.");
   if (/(계좌번호|은행계좌|연락처|전화번호)/.test(serialized)) throw new Error("개인정보로 보이는 문구가 있습니다. 공개용 내용만 남겨 주세요.");
   state.history.events.forEach((event) => {
     if (!event.id || !event.date || !event.title || !event.venue || !event.summary) throw new Error("필수 항목을 모두 입력해 주세요.");
+    const attendees = Number(event.attendees);
+    if (event.attendees !== undefined && (!Number.isInteger(attendees) || attendees < 0 || attendees > 999)) {
+      throw new Error("실제 참여 인원을 확인해 주세요.");
+    }
+  });
+}
+
+function archivePhotoIds(history) {
+  return new Set((history?.events || []).map((event) => event.photoId).filter((id) => /^[a-zA-Z0-9]{20}$/.test(id || "")));
+}
+
+function writeHistory() {
+  const current = archivePhotoIds(state.history);
+  const previous = archivePhotoIds(JSON.parse(state.remotePayloads.history));
+  const uploads = [...state.historyUploads].filter(([id]) => current.has(id));
+  return writePayload("history", state.history, (transaction) => {
+    for (const [id, { jpeg }] of uploads) {
+      transaction.set(doc(db, "historyPhotos", id), { jpeg, updatedAt: serverTimestamp() });
+    }
+    for (const id of previous) {
+      if (!current.has(id)) transaction.delete(doc(db, "historyPhotos", id));
+    }
   });
 }
 
 async function saveHistory(event) {
   event.preventDefault();
   if (elements.historyForm.dataset.busy === "true" || !validateFormControls(elements.historyForm)) return;
+  let saved = false;
   try {
     collectHistoryForm();
     validatePublicHistory();
     state.history.events.sort((a, b) => String(a.date).localeCompare(String(b.date)));
     setBusy(elements.historyForm, true);
     updateDirtyStatus();
-    await writePayload("history", state.history);
+    await writeHistory();
     state.savedHistory = clone(state.history);
     state.historyDirty = false;
-    renderHistorySelect();
+    state.historyUploads.clear();
+    saved = true;
     showSyncStatus("지난 기록을 저장했습니다.");
   } catch (error) {
     showSyncStatus(error?.message || "지난 기록을 저장하지 못했습니다.", true);
   } finally {
     setBusy(elements.historyForm, false);
+    if (saved) renderHistorySelect();
     updateDirtyStatus();
   }
 }
@@ -1392,6 +1560,11 @@ function switchTab(name) {
     panel.hidden = panel.dataset.adminPanel !== name;
   });
   if (name === "registrations" && !state.registrationDataLoaded) loadRegistrationData();
+  if (name === "history" && state.ready && elements.historyForm.dataset.busy !== "true") {
+    collectHistoryForm();
+    renderHistorySelect();
+    updateDirtyStatus();
+  }
 }
 
 async function login(event) {
@@ -1440,6 +1613,9 @@ function showLogin() {
   state.registrationDataError = false;
   state.eventsDirty = false;
   state.historyDirty = false;
+  state.historyRecords = [];
+  state.historyUploads.clear();
+  clearHistoryPhotoPreview();
   state.remotePayloads = { events: null, history: null };
   elements.eventForm.reset();
   elements.historyForm.reset();
@@ -1456,6 +1632,10 @@ function markHistoryDirty() {
   if (!state.ready) return;
   state.historyDirty = true;
   updateDirtyStatus();
+}
+
+function markHistoryFieldDirty(event) {
+  if (event.target !== elements.historyPhotoFile) markHistoryDirty();
 }
 
 async function discardPermission(message) {
@@ -1540,8 +1720,10 @@ $("#discard-event-changes").addEventListener("click", async () => {
 });
 $("#reload-dashboard").addEventListener("click", reloadDashboard);
 elements.historyForm.addEventListener("submit", saveHistory);
-elements.historyForm.addEventListener("input", markHistoryDirty);
-elements.historyForm.addEventListener("change", markHistoryDirty);
+elements.historyForm.addEventListener("input", markHistoryFieldDirty);
+elements.historyForm.addEventListener("change", markHistoryFieldDirty);
+elements.historyPhotoFile.addEventListener("change", stageHistoryPhoto);
+elements.removeHistoryPhoto.addEventListener("click", removeHistoryPhoto);
 $("#registration-search").addEventListener("input", renderRegistrationRows);
 $$('[data-registration-filter]').forEach((button) => button.addEventListener("click", () => { state.registrationFilter = button.dataset.registrationFilter; renderRegistrationRows(); }));
 $$('[data-stat-filter]').forEach((button) => button.addEventListener("click", () => { state.registrationFilter = button.dataset.statFilter; $("#registration-search").value = ""; switchTab("registrations"); renderRegistrationRows(); $("#tab-registrations").scrollIntoView({ block: "start", behavior: "smooth" }); }));

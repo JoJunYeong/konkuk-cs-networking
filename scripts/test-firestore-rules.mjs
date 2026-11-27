@@ -256,4 +256,23 @@ if (await readCount() !== 8) throw new Error("Inactive registrations were not ex
 await expectStatus("active deletion must decrease count", await commit([{ delete: documentName(`registrations/${countedId(5)}`) }], adminHeaders), 403);
 await expectStatus("active deletion and count update succeed", await commit([{ delete: documentName(`registrations/${countedId(5)}`) }, decrement], adminHeaders), 200);
 if (await readCount() !== 7) throw new Error("Deletion count mismatch");
+
+const photoPath = "historyPhotos/TestArchivePicture01";
+const photoBytes = { bytesValue: Buffer.from([255, 216, 255, 217]).toString("base64") };
+const photoWrite = (fields = { jpeg: photoBytes }) => ({
+  update: { name: documentName(photoPath), fields },
+  updateTransforms: timestampTransform,
+});
+await expectStatus("public cannot upload photo", await commit([photoWrite()]), 403);
+await expectStatus("oversize photo blocked", await commit([photoWrite({ jpeg: { bytesValue: Buffer.alloc(184321).toString("base64") } })], adminHeaders), 403);
+await expectStatus("extra photo fields blocked", await commit([photoWrite({ jpeg: photoBytes, name: stringValue("private") })], adminHeaders), 403);
+await expectStatus("admin can publish photo", await commit([photoWrite()], adminHeaders), 200);
+const publicPhoto = await request(`/${photoPath}`);
+await expectStatus("public can get photo by ID", publicPhoto, 200);
+if ((await publicPhoto.json()).fields.jpeg.bytesValue !== photoBytes.bytesValue) throw new Error("Published photo bytes changed");
+await expectStatus("public cannot list photos", await request("/historyPhotos"), 403);
+await expectStatus("published photo ID is immutable", await commit([photoWrite()], adminHeaders), 403);
+await expectStatus("public cannot remove photo", await request(`/${photoPath}`, { method: "DELETE" }), 403);
+await expectStatus("admin can remove obsolete photo", await request(`/${photoPath}`, { method: "DELETE", headers: adminHeaders }), 200);
+await expectStatus("removed photo is no longer available", await request(`/${photoPath}`), 404);
 console.log("All Firestore rule checks passed.");

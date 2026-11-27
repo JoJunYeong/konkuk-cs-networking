@@ -128,6 +128,17 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    match /historyPhotos/{photoId} {
+      allow get: if photoId.matches('^[a-zA-Z0-9]{20}$');
+      allow create: if isAdmin() && photoId.matches('^[a-zA-Z0-9]{20}$')
+        && request.resource.data.keys().hasOnly(['jpeg', 'updatedAt'])
+        && request.resource.data.jpeg is bytes
+        && request.resource.data.jpeg.size() > 0
+        && request.resource.data.jpeg.size() <= 184320
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if isAdmin() && photoId.matches('^[a-zA-Z0-9]{20}$');
+    }
+
     // 관리자가 회차 저장 시 함께 갱신합니다. 공개 신청은 이 문서가 명시적으로
     // accepting=true인 자체 계좌이체 회차에만 생성할 수 있습니다.
     match /registrationGates/{eventId} {

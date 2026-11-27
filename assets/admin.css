@@ -84,6 +84,8 @@ input[type=checkbox] { accent-color:var(--accent); width:18px; height:18px; min-
 .form-grid--three { grid-template-columns:repeat(3,minmax(0,1fr)); }
 [data-registration-mode-fields] { display:grid; gap:18px; }
 .field-note.is-error { color:var(--error); }
+.history-photo-preview { display:block; width:auto; max-width:100%; max-height:360px; object-fit:contain; border-radius:12px; }
+.history-photo-remove { justify-self:start; }
 .editor-aside { position:sticky; top:146px; }
 .reception-preview { background:#eff7f2; border-color:#cee3d6; gap:12px; padding:24px; }
 .reception-preview h2 { font-size:13px; color:var(--muted); }

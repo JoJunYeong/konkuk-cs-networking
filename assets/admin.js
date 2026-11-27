@@ -20,7 +20,12 @@ import {
   serverTimestamp,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import { participantKey, participationTier, summarizeParticipation } from "./participation.js";
+import {
+  maskParticipantName,
+  participantKey,
+  participationTier,
+  summarizeParticipation,
+} from "./participation.js?v=20261127-history-mask";
 import { shareImageURL } from "./share-image.js";
 
 const runtime = window.KU_ADMIN_FIREBASE;
@@ -932,7 +937,8 @@ function renderParticipationRoster(section, eventId, participants = summarizePar
     if (!registration) continue;
     const item = document.createElement("li");
     const name = document.createElement("strong");
-    name.textContent = registration.name || "이름 미기록";
+    const displayName = section === "history" ? maskParticipantName(registration.name) : registration.name;
+    name.textContent = displayName || "이름 미기록";
     item.append(name, participationBadge(participant));
     list.append(item);
   }

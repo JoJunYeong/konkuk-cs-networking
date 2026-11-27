@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { participantKey, participationTier, summarizeParticipation } from "../assets/participation.js";
+import { maskParticipantName, participantKey, participationTier, summarizeParticipation } from "../assets/participation.js";
+
+test("the history display masks exactly the final character of a recorded name", () => {
+  assert.equal(maskParticipantName("  홍길동  "), "홍길*");
+  assert.equal(maskParticipantName("외"), "*");
+  assert.equal(maskParticipantName("홍길" + "동".normalize("NFD")), "홍길*");
+  assert.equal(maskParticipantName("Alex"), "Ale*");
+  assert.equal(maskParticipantName("  "), "");
+  assert.equal(maskParticipantName(undefined), "");
+});
 
 test("tier thresholds use disjoint ranges", () => {
   const counts = [0, 4, 5, 9, 10, 14, 15, 19, 20, 21];

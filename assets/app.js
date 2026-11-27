@@ -43,6 +43,9 @@
     lastRegistrationId: "",
     registrationStep: "info",
     managedHistory: null,
+    bundledHistory: [],
+    archiveTimer: null,
+    rosterLoads: new WeakMap(),
     displayedRegistrationStatus: null,
     countSubscription: null,
     countGeneration: 0,
@@ -84,7 +87,10 @@
     archiveList: $("#archive-list"),
     archiveCount: $("#archive-count"),
     archiveAttendance: $("#archive-attendance"),
-    archiveSourceNote: $("#archive-source-note"),
+    eventRoster: $("#event-roster"),
+    rosterConsentOption: $("#roster-consent-option"),
+    rosterConsentForm: $("#roster-consent-form"),
+    rosterConsentStatus: $("#roster-consent-status"),
     copyRegistrationId: $("#copy-registration-id"),
   };
 
@@ -158,27 +164,37 @@
     return /^(localhost|127\.0\.0\.1):(\d{2,5})$/.test(raw) ? raw : null;
   }
 
-  async function fetchManagedPayload(documentName) {
+  const archiveModule = import("./archive.js");
+  const rosterModule = import("./public-roster.js");
+
+  async function fetchPublicDocument(path) {
     const runtime = window.KU_ADMIN_FIREBASE;
     if (!runtime?.firebase?.projectId || !runtime?.firebase?.apiKey) return null;
 
-    const collection = encodeURIComponent(runtime.collection || "siteData");
-    const documentId = encodeURIComponent(runtime.documents?.[documentName] || documentName);
+    const documentPath = path.map(encodeURIComponent).join("/");
     const emulator = localFirestoreEmulator();
     const projectId = encodeURIComponent(emulator ? "demo-ku-networking" : runtime.firebase.projectId);
     const apiKey = encodeURIComponent(runtime.firebase.apiKey);
     const host = emulator ? `http://${emulator}` : "https://firestore.googleapis.com";
     const endpoint =
       `${host}/v1/projects/${projectId}` +
-      `/databases/(default)/documents/${collection}/${documentId}?key=${apiKey}`;
+      `/databases/(default)/documents/${documentPath}?key=${apiKey}`;
 
     try {
       const response = await fetch(endpoint, { cache: "no-store", signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(6000) : undefined });
       if (response.status === 404 || response.status === 403) return null;
       if (!response.ok) throw new Error(`managed_data_${response.status}`);
-      const documentData = await response.json();
-      const payload = documentData?.fields?.payload?.stringValue;
-      return typeof payload === "string" ? JSON.parse(payload) : null;
+      return await response.json();
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async function fetchManagedPayload(documentName) {
+    const runtime = window.KU_ADMIN_FIREBASE;
+    const documentData = await fetchPublicDocument([runtime?.collection || "siteData", runtime?.documents?.[documentName] || documentName]);
+    try {
+      return JSON.parse(documentData?.fields?.payload?.stringValue || "null");
     } catch (_error) {
       return null;
     }
@@ -225,6 +241,9 @@
           serverTimestamp: firestoreModule.serverTimestamp,
           setDoc: firestoreModule.setDoc,
           getDoc: firestoreModule.getDoc,
+          collection: firestoreModule.collection,
+          getDocFromServer: firestoreModule.getDocFromServer,
+          getDocsFromServer: firestoreModule.getDocsFromServer,
           writeBatch: firestoreModule.writeBatch,
           increment: firestoreModule.increment,
           onSnapshot: firestoreModule.onSnapshot,
@@ -309,25 +328,38 @@
 
     const registrationRef = client.doc(client.db, "registrations", registrationId);
     const statsRef = client.doc(client.db, "registrationStats", selectedEvent.id);
-    const saveWithCount = async () => {
+    let consent;
+    if (payload.consents.roster) {
+      const { rosterRowId, rosterConsent } = await rosterModule;
+      const rowId = await rosterRowId(registrationId);
+      consent = {
+        ref: client.doc(client.db, "rosterConsents", rowId),
+        data: { ...await rosterConsent(selectedEvent.id, registrationId, digits, true), updatedAt: client.serverTimestamp() },
+      };
+    }
+    const saveRegistration = async (counted) => {
       const batch = client.writeBatch(client.db);
       batch.set(registrationRef, record);
-      // 집계 갱신 증명은 비공개 문서에만 보관합니다. 공개 문서에는 인원만 저장합니다.
-      batch.set(client.doc(client.db, "registrationCountUpdates", selectedEvent.id), {
-        registrationId, updatedAt: client.serverTimestamp(),
-      });
-      batch.update(statsRef, { count: client.increment(1), updatedAt: client.serverTimestamp() });
+      if (consent) batch.set(consent.ref, consent.data);
+      if (counted) {
+        // 집계 갱신 증명은 비공개 문서에만 보관합니다. 공개 문서에는 인원만 저장합니다.
+        batch.set(client.doc(client.db, "registrationCountUpdates", selectedEvent.id), {
+          registrationId, updatedAt: client.serverTimestamp(),
+        });
+        batch.update(statsRef, { count: client.increment(1), updatedAt: client.serverTimestamp() });
+      }
       await batch.commit();
     };
     if ((await client.getDoc(statsRef)).exists()) {
-      await saveWithCount();
+      await saveRegistration(true);
     } else {
       try {
-        await client.setDoc(registrationRef, record);
+        if (consent) await saveRegistration(false);
+        else await client.setDoc(registrationRef, record);
       } catch (error) {
         // 집계가 활성화되는 순간에 구버전 경로로 제출한 경우 한 번만 재시도합니다.
         if (error.code !== "permission-denied" || !(await client.getDoc(statsRef)).exists()) throw error;
-        await saveWithCount();
+        await saveRegistration(true);
       }
     }
     rememberRegistration(selectedEvent.id, registrationId);
@@ -500,6 +532,118 @@
     });
   }
 
+  async function readPublicRoster(eventId) {
+    if (!/^\d{4}-Q[1-4]$/.test(eventId)) return [];
+    const [client, { rosterRank }] = await Promise.all([firestoreClient(), rosterModule]);
+    const members = await client.getDocsFromServer(client.collection(client.db, "publicRosters", eventId, "visibleRosterMembers"));
+    const entries = await Promise.all(members.docs.map(async ({ id }) => {
+      try {
+        const snapshot = await client.getDocFromServer(rosterRank(client, eventId, id));
+        return snapshot.data();
+      } catch (error) {
+        // A membership can be withdrawn between the list read and the row read.
+        if (error.code !== "permission-denied") throw error;
+        return null;
+      }
+    }));
+    const sorted = entries.filter(Boolean).sort((a, b) => a.order - b.order || a.maskedName.localeCompare(b.maskedName, "ko"));
+    return sorted.filter((row, index) => index === 0 || sorted[index - 1].order !== row.order);
+  }
+
+  async function showPublicRoster(eventId, container) {
+    const request = readPublicRoster(eventId);
+    state.rosterLoads.set(container, request);
+    container.textContent = "명단을 불러오는 중입니다.";
+    try {
+      const entries = await request;
+      if (state.rosterLoads.get(container) !== request || !container.isConnected) return;
+      if (!entries.length) {
+        container.textContent = "공개에 동의한 참가 확정자가 아직 없습니다.";
+        return;
+      }
+      const list = document.createElement("ul");
+      list.className = "public-roster__rows";
+      list.setAttribute("aria-label", "공개에 동의한 참가 확정자");
+      if (entries.length > 10) list.tabIndex = 0;
+      for (const { maskedName, tier } of entries) {
+        const row = document.createElement("li");
+        const name = document.createElement("span");
+        name.textContent = maskedName;
+        name.title = maskedName;
+        const badge = document.createElement("strong");
+        badge.textContent = tier;
+        row.append(name, badge);
+        list.append(row);
+      }
+      container.replaceChildren(list);
+    } catch (_error) {
+      if (state.rosterLoads.get(container) === request) container.textContent = "명단을 불러오지 못했습니다.";
+    }
+  }
+
+  function refreshPublicRosters() {
+    if (state.event) showPublicRoster(state.event.id, elements.eventRoster);
+    for (const details of $$(".archive-roster[open]")) {
+      showPublicRoster(details.dataset.eventId, $(".archive-roster__list", details));
+    }
+  }
+
+  function populateConsentEvents(preferred = elements.rosterConsentForm.elements.eventId.value) {
+    const field = elements.rosterConsentForm.elements.eventId;
+    const ids = new Set([...config.events, ...(state.managedHistory?.events || [])].map(({ id }) => id));
+    const options = [...ids].filter((id) => /^\d{4}-Q[1-4]$/.test(id)).sort().reverse()
+      .map((id) => new Option(id.replace("-Q", "년 ") + "분기", id));
+    field.replaceChildren(...options);
+    if (ids.has(preferred)) field.value = preferred;
+  }
+
+  async function submitRosterConsent(event) {
+    event.preventDefault();
+    const form = elements.rosterConsentForm;
+    const input = new FormData(form);
+    const button = $("button[type=submit]", form);
+    if (button.disabled) return;
+    const eventId = String(input.get("eventId") || "");
+    const registrationId = String(input.get("registrationId") || "").trim().toLowerCase();
+    const digits = phoneDigits(input.get("phone"));
+    const action = input.get("action");
+    const status = elements.rosterConsentStatus;
+    status.classList.toggle("is-error", false);
+    if (!/^\d{4}-Q[1-4]$/.test(eventId) || !/^[a-f0-9]{32}$/.test(registrationId) || !/^01\d{8,9}$/.test(digits)
+        || !["allow", "withdraw"].includes(action)) {
+      status.classList.add("is-error");
+      status.textContent = "회차, 신청번호, 신청한 휴대전화와 처리할 내용을 확인해 주세요.";
+      return;
+    }
+    const allowed = action === "allow";
+    button.disabled = true;
+    status.textContent = "저장 중입니다.";
+    try {
+      const [client, { rosterRowId, rosterConsent, rosterMembership }] = await Promise.all([firestoreClient(), rosterModule]);
+      const rowId = await rosterRowId(registrationId);
+      const member = rosterMembership(client, eventId, rowId);
+      const batch = client.writeBatch(client.db);
+      batch.set(client.doc(client.db, "rosterConsents", rowId), {
+        ...await rosterConsent(eventId, registrationId, digits, allowed),
+        updatedAt: client.serverTimestamp(),
+      });
+      if (allowed) batch.set(member, {});
+      else batch.delete(member);
+      await batch.commit();
+      form.reset();
+      form.elements.eventId.value = eventId;
+      status.textContent = allowed ? "명단 공개 동의를 저장했습니다." : "공개 동의를 철회했습니다.";
+      refreshPublicRosters();
+    } catch (error) {
+      status.classList.add("is-error");
+      status.textContent = error.code === "permission-denied"
+        ? "회차, 신청번호와 신청한 휴대전화를 확인해 주세요. 새 공개 동의는 참가 확정 뒤에 할 수 있습니다."
+        : "저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요.";
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   function formatHistoryDate(value) {
     const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
     if (!match) return { year: "기록", day: String(value || "날짜 미상") };
@@ -520,8 +664,7 @@
     container.append(item);
   }
 
-  function renderHistory(history) {
-    const events = Array.isArray(history?.events) ? history.events : [];
+  function renderHistory(events, recordedAttendance) {
     elements.archiveList.replaceChildren();
 
     if (events.length === 0) {
@@ -534,10 +677,11 @@
       return;
     }
 
-    const sorted = [...events].sort((a, b) => String(a.date).localeCompare(String(b.date)));
     const fragment = document.createDocumentFragment();
+    let countReported = false;
+    let attendance = 0;
 
-    sorted.forEach((event, index) => {
+    events.forEach((event, index) => {
       const article = document.createElement("article");
       article.className = "archive-entry";
 
@@ -567,7 +711,12 @@
       const meta = document.createElement("div");
       meta.className = "archive-entry__meta";
       appendArchiveMeta(meta, "VENUE", event.venue);
-      appendArchiveMeta(meta, "ATTENDANCE", Number.isFinite(Number(event.attendees)) ? `${Number(event.attendees)}명` : "");
+      const count = recordedAttendance(event.attendees);
+      if (count !== null) {
+        countReported = true;
+        attendance += count;
+      }
+      appendArchiveMeta(meta, "참석", count === null ? "집계 전" : `${count}명`);
       if (meta.childElementCount > 0) body.append(meta);
 
       if (Array.isArray(event.highlights) && event.highlights.length > 0) {
@@ -588,39 +737,69 @@
         body.append(learning);
       }
 
+      if (/^[a-zA-Z0-9]{20}$/.test(event.photoId || "")) {
+        loadHistoryPhoto(event.photoId, title.textContent, body);
+      }
+      if (/^\d{4}-Q[1-4]$/.test(event.id)) {
+        const details = document.createElement("details");
+        details.className = "public-roster archive-roster";
+        details.dataset.eventId = event.id;
+        const summary = document.createElement("summary");
+        summary.textContent = "참가 확정 명단";
+        const roster = document.createElement("div");
+        roster.className = "archive-roster__list";
+        details.append(summary, roster);
+        details.addEventListener("toggle", () => {
+          if (details.open) showPublicRoster(event.id, roster);
+        });
+        body.append(details);
+      }
       article.append(number, date, body);
       fragment.append(article);
     });
 
     elements.archiveList.append(fragment);
-    const attendance = sorted.reduce((sum, event) => {
-      const value = Number(event.attendees);
-      return Number.isFinite(value) ? sum + value : sum;
-    }, 0);
-    elements.archiveCount.textContent = `${sorted.length}회`;
-    elements.archiveAttendance.textContent = attendance > 0 ? `${attendance}명` : "집계 전";
-    if (history.sourceNote) elements.archiveSourceNote.textContent = history.sourceNote;
+    elements.archiveCount.textContent = `${events.length}회`;
+    elements.archiveAttendance.textContent = countReported ? `${attendance}명` : "집계 전";
   }
 
-  async function loadHistory() {
-    if (state.managedHistory) {
-      renderHistory(state.managedHistory);
-      return;
-    }
+  async function loadHistoryPhoto(photoId, title, body) {
+    const data = await fetchPublicDocument(["historyPhotos", photoId]);
+    const jpeg = data?.fields?.jpeg?.bytesValue;
+    if (typeof jpeg !== "string" || !jpeg || !body.isConnected) return;
+    const image = document.createElement("img");
+    image.className = "archive-entry__photo";
+    image.alt = `${title} 대표 사진`;
+    image.loading = "lazy";
+    image.decoding = "async";
+    image.addEventListener("error", () => image.remove(), { once: true });
+    image.src = `data:image/jpeg;base64,${jpeg}`;
+    body.insertBefore(image, $(".archive-roster", body));
+  }
 
+  async function readBundledHistory() {
     try {
       const response = await fetch("./data/history.json", { cache: "no-store", signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(6000) : undefined });
-      if (!response.ok) throw new Error(`history_${response.status}`);
-      renderHistory(await response.json());
+      if (!response.ok) return [];
+      const data = await response.json();
+      return Array.isArray(data.events) ? data.events : [];
     } catch (_error) {
-      elements.archiveList.replaceChildren();
-      const error = document.createElement("p");
-      error.className = "archive-list__error";
-      error.textContent = "지난 모임 기록을 불러오지 못했습니다. 잠시 뒤 다시 확인해 주세요.";
-      elements.archiveList.append(error);
-      elements.archiveCount.textContent = "—";
-      elements.archiveAttendance.textContent = "—";
+      return [];
     }
+  }
+
+  async function updateHistory() {
+    const { archiveEndMillis, mergeArchiveRecords, mergeSavedArchive, recordedAttendance } = await archiveModule;
+    const now = Date.now();
+    const saved = mergeSavedArchive(state.bundledHistory, state.managedHistory?.events || []);
+    const events = mergeArchiveRecords(saved, config.events, now);
+    renderHistory(events, recordedAttendance);
+    const ends = config.events.map(archiveEndMillis).filter((end) => end > now);
+    window.clearTimeout(state.archiveTimer);
+    if (ends.length) {
+      state.archiveTimer = window.setTimeout(updateHistory, Math.min(Math.min(...ends) - now, 2_147_483_647));
+    }
+    if (state.event) populateConsentEvents();
   }
 
   function renderFloatingMarks() {
@@ -941,6 +1120,8 @@
     elements.managedRegistration.hidden = !providerOwnsForm;
     elements.bankTransferCard.hidden = true;
     elements.refundRequest.hidden = !usesManualTransfer || event.status === "upcoming";
+    elements.rosterConsentOption.hidden = !usesManualTransfer;
+    elements.form.elements.rosterConsent.disabled = !usesManualTransfer;
 
     if (usesManualTransfer) {
       const bank = bankTransferDetails(event);
@@ -1078,6 +1259,8 @@
     clearFieldErrors();
     updateEventContent();
     watchRegistrationCount();
+    populateConsentEvents(selected.id);
+    showPublicRoster(selected.id, elements.eventRoster);
 
     if (updateUrl) {
       const url = new URL(window.location.href);
@@ -1241,6 +1424,7 @@
       fields,
       consents: {
         privacy: data.get("privacyConsent") === "on",
+        ...(registrationMode() === "manual_transfer" ? { roster: data.get("rosterConsent") === "on" } : {}),
         paymentReported: registrationMode() === "manual_transfer" && state.registrationStep === "payment",
       },
       client: {
@@ -1603,6 +1787,7 @@
       $("#info-step-title").focus();
     });
     elements.refundForm.addEventListener("submit", submitRefundRequest);
+    elements.rosterConsentForm.addEventListener("submit", submitRosterConsent);
     elements.copyBankAccount.addEventListener("click", () => {
       copyText(elements.copyBankAccount, bankTransferDetails().accountNumber.replace(/\D/g, ""), "계좌번호 복사 완료");
     });
@@ -1632,19 +1817,25 @@
   }
 
   async function initialize() {
-    await loadManagedData();
+    const [, bundledHistory] = await Promise.all([loadManagedData(), readBundledHistory()]);
+    state.bundledHistory = bundledHistory;
+    await updateHistory();
     applyTheme(config.theme);
     setSiteContent();
     renderValues();
     renderAudience();
-    loadHistory();
     renderFloatingMarks();
     renderFields();
     initializeDialogs();
     initializeEvents();
     selectEvent(initialEventId());
     window.setInterval(refreshDeadline, 1000);
-    document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshDeadline(); });
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) {
+        refreshDeadline();
+        refreshPublicRosters();
+      }
+    });
   }
 
   initialize().catch(() => {

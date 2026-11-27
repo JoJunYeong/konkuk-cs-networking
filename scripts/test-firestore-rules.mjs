@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const host = process.env.FIRESTORE_EMULATOR_HOST;
 const projectId = process.env.GCLOUD_PROJECT || "ku-cse-quarterly-admin";
 
@@ -275,4 +277,59 @@ await expectStatus("published photo ID is immutable", await commit([photoWrite()
 await expectStatus("public cannot remove photo", await request(`/${photoPath}`, { method: "DELETE" }), 403);
 await expectStatus("admin can remove obsolete photo", await request(`/${photoPath}`, { method: "DELETE", headers: adminHeaders }), 200);
 await expectStatus("removed photo is no longer available", await request(`/${photoPath}`), 404);
+const registrationId = countedId(9);
+const digest = (value) => createHash("sha256").update(value).digest("hex").toUpperCase();
+const rowId = digest(registrationId);
+const eventId = "2026-Q3";
+const consentPath = `rosterConsents/${rowId}`;
+const memberPath = `publicRosters/${eventId}/visibleRosterMembers/${rowId}`;
+const rankPath = `rosterRanks/${eventId}/rankedRosterRows/${rowId}`;
+const publicFields = { maskedName: stringValue("규칙 테스*"), tier: stringValue("브론즈"), order: integerValue(1) };
+const membershipWrite = { update: { name: documentName(memberPath), fields: {} } };
+const rosterConsentWrite = (allowed, phone = "01012345678", round = eventId) => ({
+  update: {
+    name: documentName(consentPath),
+    fields: {
+      registrationId: stringValue(registrationId),
+      eventId: stringValue(round),
+      allowed: booleanValue(allowed),
+      proof: stringValue(digest(registrationId + ":" + phone)),
+      version: stringValue("2026-11-27-v1"),
+    },
+  },
+  updateTransforms: timestampTransform,
+});
+await expectStatus("register with an explicit separate roster consent", await commit([
+  ...countedWrites(registrationId), rosterConsentWrite(true),
+]), 200);
+await expectStatus("consent is private", await request(`/${consentPath}`), 403);
+await expectStatus("cannot expose an opted-in pending registration", await commit([membershipWrite], adminHeaders), 403);
+await expectStatus("confirm the opted-in registration", await commit([statusWrite(registrationId, "confirmed")], adminHeaders), 200);
+await expectStatus("reject private fields in projected roster", await commit([
+  { update: { name: documentName(rankPath), fields: { ...publicFields, phone: stringValue("private") } } },
+], adminHeaders), 403);
+await expectStatus("save a masked roster candidate", await commit([
+  { update: { name: documentName(rankPath), fields: publicFields } },
+], adminHeaders), 200);
+await expectStatus("a candidate cannot be read until published", await request(`/${rankPath}`), 403);
+await expectStatus("anyone can list empty membership markers", await request(`/${memberPath.split("/").slice(0, -1).join("/")}`), 200);
+await expectStatus("private roster candidates cannot be listed", await request(`/${rankPath.split("/").slice(0, -1).join("/")}`), 403);
+await expectStatus("public grant needs the phone and exact round", await commit([rosterConsentWrite(true, "01099999999"), membershipWrite]), 403);
+await expectStatus("public grant cannot cross rounds", await commit([rosterConsentWrite(true, "01012345678", "2026-Q4"), membershipWrite]), 403);
+await expectStatus("public cannot publish consent without recipient verification", await commit([membershipWrite]), 403);
+await expectStatus("administrator can publish after confirmation and separate consent", await commit([membershipWrite], adminHeaders), 200);
+const publicRank = await request(`/${rankPath}`);
+await expectStatus("public can read only the safe roster row", publicRank, 200);
+const publishedFields = (await publicRank.json()).fields;
+if (Object.keys(publishedFields).sort().join(",") !== "maskedName,order,tier"
+    || publishedFields.maskedName.stringValue !== "규칙 테스*") throw new Error("Unexpected public roster data");
+await expectStatus("withdrawal removes consent and membership together", await commit([
+  rosterConsentWrite(false), { delete: documentName(memberPath) },
+]), 200);
+await expectStatus("the withdrawn rank is immediately private", await request(`/${rankPath}`), 403);
+await expectStatus("prior consent does not authorize republishing", await commit([membershipWrite], adminHeaders), 403);
+await expectStatus("confirmed participant can explicitly opt in again", await commit([rosterConsentWrite(true), membershipWrite]), 200);
+await expectStatus("refund hides the member even before refresh", await commit([statusWrite(registrationId, "refund_completed"), decrement], adminHeaders), 200);
+await expectStatus("previously public row is private after refund", await request(`/${rankPath}`), 403);
+
 console.log("All Firestore rule checks passed.");

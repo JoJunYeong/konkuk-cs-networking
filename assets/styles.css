@@ -391,3 +391,30 @@ h1, h2, h3 { font-weight: 750; line-height: 1.35; letter-spacing: -.045em; text-
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+.public-roster { margin-top: 18px; }
+.public-roster h3, .public-roster summary { margin-bottom: 8px; font-size: 14px; font-weight: 700; }
+.public-roster div { color: var(--muted); font-size: 13px; }
+.public-roster__rows {
+  max-block-size: 25rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  list-style: none;
+  color: var(--ink);
+}
+.public-roster__rows li {
+  box-sizing: border-box;
+  block-size: 2.5rem;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding-inline: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.public-roster__rows span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.public-roster__rows strong { color: var(--muted); font-size: 12px; }
+.archive-entry__photo { display: block; max-inline-size: 100%; max-block-size: 320px; margin-top: 16px; border-radius: 10px; object-fit: contain; }
+#roster-consent-form .form-footnote:first-child { margin-bottom: 12px; }

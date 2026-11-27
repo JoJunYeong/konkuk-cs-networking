@@ -11,17 +11,22 @@ import {
 import {
   Bytes,
   collection,
+  collectionGroup,
   connectFirestoreEmulator,
   deleteField,
   doc,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   getFirestore,
   runTransaction,
   serverTimestamp,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import { automaticArchiveRecord, mergeArchiveRecords, prepareArchivePhoto } from "./admin-archive.js?v=20261127-archive";
+import { automaticArchiveRecord, mergeArchiveRecords } from "./archive.js";
+import { prepareArchivePhoto } from "./admin-archive.js?v=20261127-public-rosters";
+import { markRosterChanged, readRosterVersion, syncPublicRosters } from "./admin-roster.js";
 import {
   maskParticipantName,
   participantKey,
@@ -81,6 +86,7 @@ const emulators = localEmulators();
 const firebaseApp = initializeApp(emulators ? { ...runtime.firebase, projectId: "demo-ku-networking", authDomain: "localhost" } : runtime.firebase);
 const auth = getAuth(firebaseApp);
 const db = getFirestore(firebaseApp);
+const rosterClient = { db, collection, collectionGroup, doc, getDocFromServer, getDocsFromServer, runTransaction, serverTimestamp };
 if (emulators) {
   connectAuthEmulator(auth, `http://${emulators.authentication[0]}`, { disableWarnings: true });
   connectFirestoreEmulator(db, emulators.firestore[1], Number(emulators.firestore[2]));
@@ -1089,9 +1095,12 @@ async function loadRegistrationData() {
   $("#refresh-registrations").disabled = true;
   $("#registration-load-status").textContent = "신청자를 불러오는 중입니다.";
   updateSelection();
+  const rosterStatus = $("#roster-sync-status");
+  rosterStatus.textContent = "";
   try {
+    const version = await readRosterVersion(rosterClient).catch(() => null);
     const [registrationSnapshots, refundSnapshots] = await Promise.all([
-      getDocs(collection(db, "registrations")),
+      getDocsFromServer(collection(db, "registrations")),
       getDocs(collection(db, "refundRequests")),
     ]);
     if (auth.currentUser !== user) return false;
@@ -1100,6 +1109,15 @@ async function loadRegistrationData() {
       refundSnapshots.docs.map((snapshot) => [snapshot.id, { id: snapshot.id, ...snapshot.data() }]),
     );
     state.registrationDataLoaded = true;
+    try {
+      if (!version) throw new Error("공개 명단 버전 확인 실패");
+      await syncPublicRosters(rosterClient, state.registrations, version);
+    } catch (_error) {
+      if (auth.currentUser === user) {
+        rosterStatus.textContent = "공개 명단을 갱신하지 못했습니다. 새로고침해 다시 시도해 주세요.";
+      }
+    }
+    if (auth.currentUser !== user) return false;
     state.registrationLoading = false;
     renderRegistrationRows();
     return true;
@@ -1239,6 +1257,7 @@ async function confirmSelectedRegistrations() {
       snapshots.forEach(({ registration }) => {
         transaction.update(registration.ref, { status: "confirmed", confirmedAt: serverTimestamp(), confirmedBy: runtime.adminUsername });
       });
+      markRosterChanged(rosterClient, transaction);
     });
     elements.bankTransactions.value = "";
     await loadRegistrationData();
@@ -1281,20 +1300,21 @@ async function resolveRefund(registrationId, outcome) {
         transaction.update(statsRef, { count: stats.data().count - 1, updatedAt: serverTimestamp() });
       }
       transaction.update(registrationRef, {
-      status: completed ? "refund_completed" : "canceled_unpaid",
-      refundedAt: serverTimestamp(),
-      refundedBy: runtime.adminUsername,
-    });
-      transaction.update(refundRef, {
-      status: completed ? "refunded" : "resolved_unpaid",
-      refundAccountLast4: String(refund.refundAccount || "").slice(-4),
-      refundBank: deleteField(),
-      refundAccount: deleteField(),
-      refundAccountHolder: deleteField(),
-      resolvedAt: serverTimestamp(),
-      resolvedBy: runtime.adminUsername,
-    });
+        status: completed ? "refund_completed" : "canceled_unpaid",
+        refundedAt: serverTimestamp(),
+        refundedBy: runtime.adminUsername,
       });
+      transaction.update(refundRef, {
+        status: completed ? "refunded" : "resolved_unpaid",
+        refundAccountLast4: String(refund.refundAccount || "").slice(-4),
+        refundBank: deleteField(),
+        refundAccount: deleteField(),
+        refundAccountHolder: deleteField(),
+        resolvedAt: serverTimestamp(),
+        resolvedBy: runtime.adminUsername,
+      });
+      if (latestRegistration.data().status === "confirmed") markRosterChanged(rosterClient, transaction);
+    });
     await loadRegistrationData();
     elements.matchStatus.textContent = completed
       ? "환불 완료를 기록하고 환불 계좌정보를 파기했습니다."

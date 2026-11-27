@@ -18,12 +18,12 @@
     <link rel="canonical" href="https://jojunyeong.github.io/konkuk-cs-networking/" />
     <title>건국 컴공 네트워킹 · KU meet</title>
     <link rel="icon" href="./assets/favicon.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./assets/styles.css?v=20260908-signup-autofill" />
+    <link rel="stylesheet" href="./assets/styles.css?v=20261127-public-rosters" />
     <script src="./config/site.config.js?v=20260908-countdown"></script>
     <script src="./config/firebase.config.js?v=20260907-meet"></script>
     <script src="./assets/registration-time.js?v=20260908-countdown"></script>
     <script src="./assets/registration-fees.js?v=20260907-fees"></script>
-    <script defer src="./assets/app.js?v=20260908-signup-autofill"></script>
+    <script defer src="./assets/app.js?v=20261127-public-rosters"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">본문으로 건너뛰기</a>
@@ -298,6 +298,10 @@
                     <input type="checkbox" name="privacyConsent" required />
                     <span><strong>참여신청을 위한 개인정보 수집·이용에 동의합니다.</strong><small id="privacy-summary">행사 신청 확인 및 안내에 사용하며 행사 종료 90일 뒤 파기합니다.</small></span>
                   </label>
+                  <label class="check-control" id="roster-consent-option" hidden>
+                    <input type="checkbox" name="rosterConsent" />
+                    <span><strong>[선택] 참가 확정 명단 공개에 동의합니다.</strong><small>이름의 마지막 글자를 가린 이름과 참가 티어가 이 회차 신청 화면 및 지난 모임에 표시됩니다. 아래에서 언제든 철회할 수 있습니다.</small></span>
+                  </label>
                 </fieldset>
               </div>
               <section class="bank-transfer-card" id="bank-transfer-card" aria-labelledby="bank-transfer-title" hidden>
@@ -322,6 +326,40 @@
               <p class="form-footnote" id="form-footnote">입금 후 마지막 버튼까지 눌러야 신청이 접수됩니다.</p>
             </form>
 
+            <section class="public-roster" aria-labelledby="event-roster-heading">
+              <h3 id="event-roster-heading">참가 확정 명단</h3>
+              <div id="event-roster" aria-live="polite"></div>
+            </section>
+            <details class="refund-request" id="roster-consent">
+              <summary>명단 공개 동의·철회</summary>
+              <form id="roster-consent-form">
+                <p class="form-footnote">공개에 동의하면 마지막 글자를 가린 이름과 참가 티어가 신청 화면 및 지난 모임에 표시됩니다. 공개 동의는 참가가 확정된 뒤에도 할 수 있습니다.</p>
+                <div class="form-grid form-grid--refund">
+                  <label class="field">
+                    <span class="field__label">회차</span>
+                    <select name="eventId" required></select>
+                  </label>
+                  <label class="field">
+                    <span class="field__label">처리할 내용</span>
+                    <select name="action" required>
+                      <option value="">선택해 주세요</option>
+                      <option value="allow">명단 공개에 동의</option>
+                      <option value="withdraw">공개 동의 철회</option>
+                    </select>
+                  </label>
+                  <label class="field field--full">
+                    <span class="field__label">신청번호</span>
+                    <input name="registrationId" required maxlength="32" pattern="[a-fA-F0-9]{32}" autocomplete="off" />
+                  </label>
+                  <label class="field field--full">
+                    <span class="field__label">신청한 휴대전화</span>
+                    <input name="phone" required maxlength="24" type="tel" autocomplete="tel" />
+                  </label>
+                </div>
+                <button class="button button--ink button--full" type="submit">저장</button>
+                <p class="form-footnote" id="roster-consent-status" role="status"></p>
+              </form>
+            </details>
             <details class="refund-request" id="refund-request" hidden>
               <summary>신청 취소·환불 요청</summary>
               <form id="refund-form" novalidate>
@@ -392,8 +430,8 @@
           <div class="archive-list" id="archive-list" aria-live="polite">
             <p class="archive-list__loading">지난 모임 기록을 불러오는 중입니다.</p>
           </div>
-          <p class="archive__source" id="archive-source-note">
-            공개된 모임 기록을 기준으로 표시합니다.
+          <p class="archive__source">
+            2023년 모임 기록은 운영 Notion 자료를 바탕으로 정리했습니다.
           </p>
         </div>
       </section>

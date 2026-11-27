@@ -12,7 +12,7 @@
     <script src="./config/firebase.config.js?v=20260907-meet"></script>
     <script src="./assets/registration-time.js?v=20260908-countdown"></script>
     <script src="./assets/registration-fees.js?v=20260907-fees"></script>
-    <script type="module" src="./assets/admin.js?v=20261127-archive"></script>
+    <script type="module" src="./assets/admin.js?v=20261127-public-rosters"></script>
   </head>
   <body>
     <a class="skip-link" href="#admin-main">본문으로 건너뛰기</a>
@@ -154,7 +154,7 @@
 
         <section class="editor-card" id="registrations-panel" data-admin-panel="registrations" role="tabpanel" aria-labelledby="tab-registrations" hidden>
           <select id="registration-event-select" hidden aria-hidden="true"></select>
-          <div class="card-heading"><div><h2>신청자 명단</h2><p id="registration-load-status" role="status">신청자를 불러오는 중입니다.</p></div><button class="admin-button" id="refresh-registrations" type="button">새로고침</button></div>
+          <div class="card-heading"><div><h2>신청자 명단</h2><p id="registration-load-status" role="status">신청자를 불러오는 중입니다.</p><p id="roster-sync-status" role="status"></p></div><button class="admin-button" id="refresh-registrations" type="button">새로고침</button></div>
           <p class="field-note">참여 배지는 입금이 확인된 회차를 누적해 표시합니다.</p>
           <div class="registration-tools"><label class="search-field"><span class="sr-only">신청자 검색</span><input id="registration-search" type="search" placeholder="이름, 입금자명, 휴대전화, 신청번호 검색" /></label><button class="plain-button" id="clear-registration-filters" type="button" hidden>검색 초기화</button></div>
           <div class="registration-filters" aria-label="신청 상태 필터"><button class="is-active" type="button" data-registration-filter="all" aria-pressed="true">전체</button><button type="button" data-registration-filter="pending" aria-pressed="false">입금 확인 대기</button><button type="button" data-registration-filter="confirmed" aria-pressed="false">참여 확정</button><button type="button" data-registration-filter="refund_requested" aria-pressed="false">환불 요청</button></div>

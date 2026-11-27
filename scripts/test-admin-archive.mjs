@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { automaticArchiveRecord, mergeArchiveRecords } from "../assets/admin-archive.js";
+import { automaticArchiveRecord, mergeArchiveRecords, mergeSavedArchive, recordedAttendance } from "../assets/archive.js";
 
 const event = {
   id: "2026-Q4",
@@ -38,6 +39,7 @@ test("skips drafts, explicitly excluded events, and ambiguous schedules", () => 
     { dateLabel: "지난 회차" },
     { dateLabel: "2026년 2월 30일" },
     { time: "19:30 시작" },
+    { eventEndAt: "2026-02-30T22:00:00+09:00" },
   ]) {
     assert.equal(automaticArchiveRecord({ ...event, ...override }, end), null);
   }
@@ -50,4 +52,16 @@ test("merges saved records and keeps older automatic rounds in chronological ord
   const records = mergeArchiveRecords([legacy, curated], [event, older], end);
   assert.deepEqual(records.map(({ id, sequence }) => [id, sequence]), [[legacy.id, 3], [older.id, 4], [curated.id, 5]]);
   assert.equal(records[2], curated);
+});
+
+
+test("retains bundled records including the 2023 attendance and counts a saved zero", () => {
+  const { events: bundled } = JSON.parse(readFileSync(new URL("../data/history.json", import.meta.url), "utf8"));
+  assert.equal(bundled.length, 3);
+  const manual = { ...automaticArchiveRecord(event, end), sequence: 4, attendees: 0 };
+  const records = mergeArchiveRecords(mergeSavedArchive(bundled, [manual]), [event], end);
+  assert.equal(records.length, 4);
+  assert.equal(records.reduce((sum, entry) => sum + (recordedAttendance(entry.attendees) ?? 0), 0), 78);
+  assert.equal(recordedAttendance(records.at(-1).attendees), 0);
+  for (const unknown of [undefined, null, "", " ", -1]) assert.equal(recordedAttendance(unknown), null);
 });

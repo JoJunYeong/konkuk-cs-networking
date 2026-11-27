@@ -1,3 +1,4 @@
+import { rankRosterRows, rosterRowId } from "../assets/public-roster.js";
 import assert from "node:assert/strict";
 import test from "node:test";
 import { maskParticipantName, participantKey, participationTier, summarizeParticipation } from "../assets/participation.js";
@@ -44,4 +45,31 @@ test("rank counts one confirmation per person and round, with just three places"
   ]);
   assert.equal(ranks.get(participantKey(four[0])).rounds.has("2026-Q4"), false);
   assert.notEqual(participantKey({ id: "legacy-a", name: "동명이인" }), participantKey({ id: "legacy-b", name: "동명이인" }));
+});
+
+
+test("projects masked names and orders unique participants by accumulated confirmed rounds", async () => {
+  let id = 0;
+  const registrations = [];
+  const eventId = "2026-Q3";
+  function add(name, phone, otherRounds) {
+    for (const round of [eventId, ...otherRounds]) {
+      registrations.push({ id: (++id).toString(16).padStart(32, "0"), name, phone, eventId: round, status: "confirmed" });
+    }
+  }
+  const rounds = Array.from({ length: 11 }, (_, index) => `${2020 + Math.floor(index / 4)}-Q${index % 4 + 1}`);
+  add("가은나", "01012340001", rounds.slice(0, 4));
+  add("나은이", "01012340002", rounds.slice(0, 5));
+  add("나은이", "01012340002", []);
+  add("다은삼", "01012340003", rounds);
+  add("미확정", "01012340004", []);
+  registrations.at(-1).status = "payment_reported";
+  const rows = (await rankRosterRows(registrations)).filter((row) => row.eventId === eventId);
+  assert.deepEqual(rows.map((row) => row.data), [
+    { maskedName: "다은*", tier: "골드", order: 1 },
+    { maskedName: "나은*", tier: "실버", order: 2 },
+    { maskedName: "나은*", tier: "실버", order: 2 },
+    { maskedName: "가은*", tier: "실버", order: 3 },
+  ]);
+  assert.equal(rows[0].rowId, await rosterRowId(registrations.find(({ name }) => name === "다은삼").id));
 });

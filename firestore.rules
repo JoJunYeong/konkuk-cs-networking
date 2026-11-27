@@ -139,6 +139,94 @@ service cloud.firestore {
       allow delete: if isAdmin() && photoId.matches('^[a-zA-Z0-9]{20}$');
     }
 
+    function validRosterEventId(eventId) {
+      return eventId.matches('^[0-9]{4}-Q[1-4]$');
+    }
+
+    function rosterConsentPath(rowId) {
+      return /databases/$(database)/documents/rosterConsents/$(rowId);
+    }
+
+    function rosterMemberPath(eventId, rowId) {
+      return /databases/$(database)/documents/publicRosters/$(eventId)/visibleRosterMembers/$(rowId);
+    }
+
+    function confirmedRosterConsent(consent, registration, eventId) {
+      return consent.allowed == true && consent.eventId == eventId
+        && registration.eventId == eventId && registration.status == 'confirmed';
+    }
+
+    function visibleRosterRow(eventId, rowId) {
+      let consent = get(rosterConsentPath(rowId)).data;
+      return confirmedRosterConsent(consent, get(registrationPath(consent.registrationId)).data, eventId);
+    }
+
+    function validRosterConsent(rowId) {
+      let data = request.resource.data;
+      let registration = getAfter(registrationPath(data.registrationId)).data;
+      let member = rosterMemberPath(data.eventId, rowId);
+      return data.keys().hasOnly(['registrationId', 'eventId', 'allowed', 'proof', 'version', 'updatedAt'])
+        && validRegistrationId(data.registrationId)
+        && rowId == hashing.sha256(data.registrationId).toHexString()
+        && validRosterEventId(data.eventId)
+        && registration.eventId == data.eventId
+        && data.proof == hashing.sha256(data.registrationId + ':' + registration.phoneDigits).toHexString()
+        && data.version == '2026-11-27-v1'
+        && data.updatedAt == request.time
+        && data.allowed is bool
+        && (data.allowed
+          ? (registration.status == 'confirmed' && existsAfter(member))
+            || (registration.status == 'payment_reported' && registration.createdAt == request.time && !existsAfter(member))
+          : !existsAfter(member));
+    }
+
+    match /rosterConsents/{rowId} {
+      allow read, delete: if isAdmin();
+      allow create, update: if validRosterConsent(rowId);
+    }
+
+    // Membership contains no participant fields. The opaque ID is different for every registration.
+    match /publicRosters/{eventId}/visibleRosterMembers/{rowId} {
+      allow list: if validRosterEventId(eventId);
+      allow create, update: if validRosterEventId(eventId)
+        && request.resource.data.keys().size() == 0
+        && (isAdmin() || getAfter(rosterConsentPath(rowId)).data.updatedAt == request.time)
+        && confirmedRosterConsent(getAfter(rosterConsentPath(rowId)).data,
+          getAfter(registrationPath(getAfter(rosterConsentPath(rowId)).data.registrationId)).data, eventId);
+      allow delete: if isAdmin()
+        || (getAfter(rosterConsentPath(rowId)).data.eventId == eventId
+          && getAfter(rosterConsentPath(rowId)).data.allowed == false
+          && getAfter(rosterConsentPath(rowId)).data.updatedAt == request.time);
+    }
+
+    match /rosterRanks/{eventId}/rankedRosterRows/{rowId} {
+      allow get: if isAdmin() || (exists(rosterMemberPath(eventId, rowId)) && visibleRosterRow(eventId, rowId));
+      allow create, update: if isAdmin()
+        && validRosterEventId(eventId)
+        && rowId.matches('^[A-F0-9]{64}$')
+        && request.resource.data.keys().hasOnly(['maskedName', 'tier', 'order'])
+        && validShortString(request.resource.data.maskedName, 160)
+        && request.resource.data.maskedName.matches('^.*[*]$')
+        && request.resource.data.tier in ['브론즈', '실버', '골드', '플래티넘', '다이아']
+        && request.resource.data.order is int && request.resource.data.order > 0;
+      allow delete: if isAdmin();
+    }
+
+    match /{path=**}/visibleRosterMembers/{rowId} {
+      allow list: if isAdmin();
+    }
+
+    match /{path=**}/rankedRosterRows/{rowId} {
+      allow list: if isAdmin();
+    }
+
+    match /rosterState/version {
+      allow read: if isAdmin();
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['updatedAt'])
+        && request.resource.data.updatedAt == request.time;
+    }
+
     // 관리자가 회차 저장 시 함께 갱신합니다. 공개 신청은 이 문서가 명시적으로
     // accepting=true인 자체 계좌이체 회차에만 생성할 수 있습니다.
     match /registrationGates/{eventId} {

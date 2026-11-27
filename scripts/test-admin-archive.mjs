@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { automaticArchiveRecord, mergeArchiveRecords } from "../assets/admin-archive.js";
+import { publicRegistrationCount, scheduledRounds } from "../assets/archive-rounds.js";
 
 const event = {
   id: "2026-Q4",
@@ -50,4 +51,24 @@ test("merges saved records and keeps older automatic rounds in chronological ord
   const records = mergeArchiveRecords([legacy, curated], [event, older], end);
   assert.deepEqual(records.map(({ id, sequence }) => [id, sequence]), [[legacy.id, 3], [older.id, 4], [curated.id, 5]]);
   assert.equal(records[2], curated);
+});
+
+test("the public schedule and archive separate completed rounds at their local end time", () => {
+  const older = { ...event, id: "2026-Q3", dateLabel: "2026년 9월 17일(목)" };
+  const example = { ...older, id: "2026-Q2", notice: "지난 회차 · 예시 데이터" };
+  const rounds = [example, older, event];
+  assert.deepEqual(scheduledRounds(rounds, [], end - 1).map(({ id }) => id), [event.id]);
+  assert.deepEqual(mergeArchiveRecords([], rounds, end - 1).map(({ id }) => id), [older.id]);
+  assert.deepEqual(scheduledRounds(rounds, [], end), []);
+  assert.deepEqual(mergeArchiveRecords([], rounds, end).map(({ id }) => id), [older.id, event.id]);
+  assert.deepEqual(scheduledRounds([event], [{ id: event.id }], end - 1), []);
+});
+
+test("published application counts distinguish zero and missing data", () => {
+  const doc = (integerValue) => ({ fields: { count: { integerValue } } });
+  assert.equal(publicRegistrationCount(doc("10")), 10);
+  assert.equal(publicRegistrationCount(doc("0")), 0);
+  for (const input of [null, {}, doc("-1"), doc("1.5"), doc("9007199254740993")]) {
+    assert.equal(publicRegistrationCount(input), null);
+  }
 });

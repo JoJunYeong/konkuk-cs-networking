@@ -1,3 +1,8 @@
+import { publicArchiveRoster } from "./archive-roster.js?v=20261127-archive-rank";
+import {
+  isExampleRound, mergeArchiveRecords, publicRegistrationCount, roundEnd, roundLabel, scheduledRounds,
+} from "./archive-rounds.js?v=20261127-rounds";
+
 (() => {
   "use strict";
 
@@ -34,7 +39,7 @@
   }
 
   const config = clone(sourceConfig);
-  const { deadlinePassed, effectiveStatus, formatDeadline, countdown } = window.KURegistrationTime;
+  const { deadlinePassed, effectiveStatus: registrationStatus, formatDeadline, countdown } = window.KURegistrationTime;
   const { participantLabel, feesReady, participantAmount, feeSummary } = window.KURegistrationFees;
   const state = {
     event: null,
@@ -42,7 +47,9 @@
     refundSubmitting: false,
     lastRegistrationId: "",
     registrationStep: "info",
-    managedHistory: null,
+    savedHistory: null,
+    schedule: [],
+    nextRoundEnd: Infinity,
     displayedRegistrationStatus: null,
     countSubscription: null,
     countGeneration: 0,
@@ -57,6 +64,7 @@
 
   const elements = {
     previewBanner: $("#preview-banner"),
+    quarterSwitcher: $("#quarter-switcher"),
     quarterTabs: $("#quarter-tabs"),
     timeline: $("#timeline"),
     form: $("#registration-form"),
@@ -125,6 +133,12 @@
       : "preview";
   }
 
+  function effectiveStatus(event) {
+    const savedRounds = state.savedHistory?.events;
+    if (event && (roundEnd(event) <= Date.now() || savedRounds?.some((record) => record.id === event.id))) return "closed";
+    return registrationStatus(event);
+  }
+
   function bankTransferDetails(event = state.event, participantType = valueFromForm(elements.form, "participantType")) {
     return {
       bankName: String(event?.bankName || "").trim(),
@@ -158,12 +172,12 @@
     return /^(localhost|127\.0\.0\.1):(\d{2,5})$/.test(raw) ? raw : null;
   }
 
-  async function fetchManagedPayload(documentName) {
+  async function fetchPublicDocument(collectionName, documentName) {
     const runtime = window.KU_ADMIN_FIREBASE;
     if (!runtime?.firebase?.projectId || !runtime?.firebase?.apiKey) return null;
 
-    const collection = encodeURIComponent(runtime.collection || "siteData");
-    const documentId = encodeURIComponent(runtime.documents?.[documentName] || documentName);
+    const collection = encodeURIComponent(collectionName);
+    const documentId = encodeURIComponent(documentName);
     const emulator = localFirestoreEmulator();
     const projectId = encodeURIComponent(emulator ? "demo-ku-networking" : runtime.firebase.projectId);
     const apiKey = encodeURIComponent(runtime.firebase.apiKey);
@@ -174,9 +188,16 @@
 
     try {
       const response = await fetch(endpoint, { cache: "no-store", signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(6000) : undefined });
-      if (response.status === 404 || response.status === 403) return null;
-      if (!response.ok) throw new Error(`managed_data_${response.status}`);
-      const documentData = await response.json();
+      return response.ok ? await response.json() : null;
+    } catch (_error) {
+      return null;
+    }
+  }
+
+  async function fetchManagedPayload(documentName) {
+    const runtime = window.KU_ADMIN_FIREBASE;
+    const documentData = await fetchPublicDocument(runtime?.collection || "siteData", runtime?.documents?.[documentName] || documentName);
+    try {
       const payload = documentData?.fields?.payload?.stringValue;
       return typeof payload === "string" ? JSON.parse(payload) : null;
     } catch (_error) {
@@ -194,7 +215,7 @@
       config.events = mergeEventCollections(config.events, managedEvents);
     }
     if (managedHistory?.events && Array.isArray(managedHistory.events)) {
-      state.managedHistory = managedHistory;
+      state.savedHistory = managedHistory;
     }
   }
 
@@ -555,24 +576,45 @@
     container.append(details);
   }
 
-  async function renderHistory(history) {
-    const events = Array.isArray(history?.events) ? history.events : [];
-    const { publicArchiveRoster } = events.some((event) => event.publicParticipants?.length)
-      ? await import("./archive-roster.js?v=20261127-archive-rank").catch(() => ({}))
-      : {};
+  function linkArchiveRound(title, meta, summary, eventId) {
+    const round = config.events.find((event) => event.id === eventId && !isExampleRound(event));
+    if (!round) return;
+
+    const link = document.createElement("a");
+    const url = new URL(window.location.href);
+    url.searchParams.set("quarter", eventId);
+    url.hash = "top";
+    link.href = url.href;
+    link.textContent = title.textContent;
+    title.replaceChildren(link);
+
+    if (registrationMode(round) !== "manual_transfer") return;
+    fetchPublicDocument("registrationStats", eventId).then((data) => {
+      const count = publicRegistrationCount(data);
+      if (count === null || !summary.isConnected) return;
+      appendArchiveMeta(meta, "신청 인원", `${count.toLocaleString("ko-KR")}명`);
+      if (!meta.parentNode) summary.after(meta);
+    });
+  }
+
+  function renderHistory(history) {
+    const events = history.events;
     elements.archiveList.replaceChildren();
 
     if (events.length === 0) {
+      const historyAvailable = Boolean(state.savedHistory);
       const empty = document.createElement("p");
       empty.className = "archive-list__error";
-      empty.textContent = "공개할 수 있는 지난 모임 기록이 아직 없습니다.";
+      empty.textContent = historyAvailable
+        ? "공개할 수 있는 지난 모임 기록이 아직 없습니다."
+        : "지난 모임 기록을 불러오지 못했습니다. 잠시 뒤 다시 확인해 주세요.";
       elements.archiveList.append(empty);
-      elements.archiveCount.textContent = "0회";
-      elements.archiveAttendance.textContent = "0명";
+      elements.archiveCount.textContent = historyAvailable ? "0회" : "—";
+      elements.archiveAttendance.textContent = historyAvailable ? "0명" : "—";
       return;
     }
 
-    const sorted = [...events].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const sorted = [...events].sort((a, b) => String(b.date).localeCompare(String(a.date)));
     const fragment = document.createDocumentFragment();
     let attendance = 0;
 
@@ -607,8 +649,8 @@
 
       const meta = document.createElement("div");
       meta.className = "archive-entry__meta";
-      appendArchiveMeta(meta, "VENUE", event.venue);
-      appendArchiveMeta(meta, "ATTENDANCE", count === null ? "" : `${count}명`);
+      appendArchiveMeta(meta, "장소", event.venue);
+      appendArchiveMeta(meta, "참석 인원", count === null ? "" : `${count}명`);
       if (meta.childElementCount > 0) body.append(meta);
 
       if (Array.isArray(event.highlights) && event.highlights.length > 0) {
@@ -629,7 +671,8 @@
         body.append(learning);
       }
 
-      if (publicArchiveRoster) appendArchiveParticipants(body, publicArchiveRoster(event.publicParticipants));
+      appendArchiveParticipants(body, publicArchiveRoster(event.publicParticipants));
+      linkArchiveRound(title, meta, summary, event.id);
       article.append(number, date, body);
       fragment.append(article);
     });
@@ -640,25 +683,31 @@
     if (history.sourceNote) elements.archiveSourceNote.textContent = history.sourceNote;
   }
 
+  function updateRoundSchedule(now) {
+    state.schedule = scheduledRounds(config.events, state.savedHistory?.events || [], now);
+    state.nextRoundEnd = Math.min(Infinity, ...state.schedule.map((event) => roundEnd(event)).filter((end) => end > now));
+  }
+
+  function renderPastRounds(now = Date.now()) {
+    updateRoundSchedule(now);
+    if (state.event) renderQuarterTabs();
+    const savedHistory = state.savedHistory;
+    const events = mergeArchiveRecords(savedHistory?.events || [], config.events, now);
+    renderHistory({ ...savedHistory, events });
+  }
+
   async function loadHistory() {
-    if (state.managedHistory) {
-      await renderHistory(state.managedHistory);
-      return;
+    if (!state.savedHistory) {
+      try {
+        const response = await fetch("./data/history.json", { cache: "no-store", signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(6000) : undefined });
+        const history = response.ok ? await response.json() : null;
+        if (Array.isArray(history?.events)) state.savedHistory = history;
+      } catch (_error) {
+        // Completed rounds with dates and end times remain available from the schedule.
+      }
     }
 
-    try {
-      const response = await fetch("./data/history.json", { cache: "no-store", signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(6000) : undefined });
-      if (!response.ok) throw new Error(`history_${response.status}`);
-      await renderHistory(await response.json());
-    } catch (_error) {
-      elements.archiveList.replaceChildren();
-      const error = document.createElement("p");
-      error.className = "archive-list__error";
-      error.textContent = "지난 모임 기록을 불러오지 못했습니다. 잠시 뒤 다시 확인해 주세요.";
-      elements.archiveList.append(error);
-      elements.archiveCount.textContent = "—";
-      elements.archiveAttendance.textContent = "—";
-    }
+    renderPastRounds();
   }
 
   function renderFloatingMarks() {
@@ -736,8 +785,10 @@
 
   function renderQuarterTabs() {
     elements.quarterTabs.replaceChildren();
+    elements.quarterSwitcher.hidden = state.schedule.length < 2;
+    if (elements.quarterSwitcher.hidden) return;
 
-    config.events.forEach((event) => {
+    state.schedule.forEach((event) => {
       const button = document.createElement("button");
       button.className = "quarter-tab";
       button.type = "button";
@@ -748,7 +799,7 @@
       const label = document.createElement("span");
       label.className = "quarter-tab__label";
       const strong = document.createElement("strong");
-      strong.textContent = event.quarter;
+      strong.textContent = roundLabel(event);
       const status = document.createElement("span");
       const mode = registrationMode(event);
       const waitingForExternalLink =
@@ -1059,6 +1110,8 @@
 
   function refreshDeadline() {
     if (!state.event) return;
+    const now = Date.now();
+    if (now >= state.nextRoundEnd) renderPastRounds(now);
     updateDeadlineContent();
     if (state.submitting || effectiveStatus(state.event) === state.displayedRegistrationStatus) return;
     updateEventContent();
@@ -1665,12 +1718,15 @@
 
   function initialEventId() {
     const requested = new URLSearchParams(window.location.search).get("quarter");
-    if (requested && config.events.some((event) => event.id === requested)) return requested;
-    return config.events.find((event) => event.featured)?.id || config.events[0].id;
+    const actualRounds = config.events.filter((event) => !isExampleRound(event));
+    if (requested && actualRounds.some((event) => event.id === requested)) return requested;
+    return state.schedule.find((event) => event.featured)?.id || state.schedule[0]?.id ||
+      actualRounds.find((event) => event.featured)?.id || actualRounds.at(-1)?.id || config.events[0].id;
   }
 
   async function initialize() {
     await loadManagedData();
+    updateRoundSchedule(Date.now());
     applyTheme(config.theme);
     setSiteContent();
     renderValues();

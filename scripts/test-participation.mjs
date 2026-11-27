@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseArchiveRoster, publicArchiveRoster } from "../assets/archive-roster.js";
 import { maskParticipantName, participantKey, participationTier, summarizeParticipation } from "../assets/participation.js";
 
 test("the history display masks exactly the final character of a recorded name", () => {
@@ -10,34 +9,6 @@ test("the history display masks exactly the final character of a recorded name",
   assert.equal(maskParticipantName("Alex"), "Ale*");
   assert.equal(maskParticipantName("  "), "");
   assert.equal(maskParticipantName(undefined), "");
-});
-
-test("archive edits keep the original prefix and tier, including decomposed Hangul", () => {
-  const input = `김가${"상".normalize("NFD")}\t골드\r\nDana-K\t실버\r\n외\t다이아\n유가*\t브론즈\n`;
-  const rows = [
-    { maskedName: "김가*", tier: "골드" },
-    { maskedName: "Dana-*", tier: "실버" },
-    { maskedName: "*", tier: "다이아" },
-    { maskedName: "유가*", tier: "브론즈" },
-  ];
-  assert.deepEqual(parseArchiveRoster(input), rows);
-  assert.deepEqual(publicArchiveRoster(rows), rows);
-  assert.deepEqual(parseArchiveRoster(" \n"), []);
-});
-
-test("the archive accepts only masked names and known tiers on the public page", () => {
-  const row = { maskedName: "김가*", tier: "플래티넘" };
-  assert.deepEqual(publicArchiveRoster([
-    { ...row, internalId: "sample" },
-    { ...row, maskedName: "김가상" },
-    { ...row, maskedName: "김**" },
-    { ...row, maskedName: "<img>*" },
-    { ...row, tier: "미정" },
-    null,
-  ]), [row]);
-  assert.deepEqual(publicArchiveRoster(undefined), []);
-  assert.throws(() => parseArchiveRoster("김가상\t골드\t01000000000"), /1번째 줄/);
-  assert.throws(() => parseArchiveRoster("김가상\t미정"), /1번째 줄/);
 });
 
 test("tier thresholds use disjoint ranges", () => {

@@ -22,13 +22,12 @@ import {
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
 import { automaticArchiveRecord, mergeArchiveRecords, prepareArchivePhoto } from "./admin-archive.js?v=20261127-rounds";
-import { parseArchiveRoster, publicArchiveRoster } from "./archive-roster.js?v=20261127-archive-rank";
 import {
   maskParticipantName,
   participantKey,
   participationTier,
   summarizeParticipation,
-} from "./participation.js?v=20261127-history-mask";
+} from "./participation.js?v=20261127-roster-removal";
 import { shareImageURL } from "./share-image.js";
 
 const runtime = window.KU_ADMIN_FIREBASE;
@@ -92,7 +91,6 @@ const state = {
   events: clone(sourceConfig.events),
   history: { schemaVersion: 1, sourceNote: "", events: [] },
   historyRecords: [],
-  invalidHistoryRosters: new Map(),
   historyUploads: new Map(),
   historyPhotoPreview: null,
   historyPhotoRead: 0,
@@ -317,7 +315,6 @@ async function loadDashboardData() {
     ? mergeEventCollections(clone(sourceConfig.events), managedEvents)
     : clone(sourceConfig.events);
   state.history = managedHistory?.events ? managedHistory : staticHistory;
-  state.invalidHistoryRosters.clear();
   state.historyUploads.clear();
 
   if (!managedEvents) await writePayload("events", state.events);
@@ -1338,16 +1335,11 @@ function renderHistoryForm() {
   $("#delete-history").disabled = !state.history.events.includes(event);
   elements.historyPhotoFile.value = "";
   renderHistoryPhoto(event);
-  const roster = elements.historyForm.elements.publicRoster;
-  const draft = state.invalidHistoryRosters.get(event?.id);
-  roster.setCustomValidity(draft?.message || "");
   if (!event) return;
   ["id", "sequence", "date", "attendees", "title", "venue", "summary", "learning"].forEach((name) => {
     setValue(elements.historyForm, name, event[name]);
   });
   setValue(elements.historyForm, "highlights", (event.highlights || []).join(", "));
-  roster.value = draft?.value ?? publicArchiveRoster(event.publicParticipants)
-    .map(({ maskedName, tier }) => `${maskedName}\t${tier}`).join("\n");
 }
 
 function collectHistoryForm() {
@@ -1365,21 +1357,9 @@ function collectHistoryForm() {
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
-  const roster = elements.historyForm.elements.publicRoster;
-  try {
-    const participants = parseArchiveRoster(roster.value);
-    if (participants.length) edited.publicParticipants = participants;
-    else delete edited.publicParticipants;
-    roster.setCustomValidity("");
-    state.invalidHistoryRosters.delete(event.id);
-  } catch (error) {
-    roster.setCustomValidity(error.message);
-    state.invalidHistoryRosters.set(event.id, { value: roster.value, message: error.message });
-  }
   if (JSON.stringify(edited) !== JSON.stringify(event)) {
     Object.assign(event, edited);
     if (!attendees) delete event.attendees;
-    if (!edited.publicParticipants) delete event.publicParticipants;
     keepHistoryEdit(event);
   }
   return event;
@@ -1504,7 +1484,6 @@ async function deleteHistory() {
     : `${event.title} 기록을 삭제할까요? 기록을 저장하면 사이트에 반영됩니다.`;
   if (!await confirmAction({ title: "지난 모임 기록 삭제", message, confirmLabel: "삭제", danger: true })) return;
   if (currentHistory() !== event || !state.ready) return;
-  state.invalidHistoryRosters.delete(event.id);
   state.historyUploads.delete(event.photoId);
   state.history.events = state.history.events.filter((item) => item !== event);
   state.selectedHistoryId = state.history.events[0]?.id || "";
@@ -1513,18 +1492,12 @@ async function deleteHistory() {
   showSyncStatus("기록을 목록에서 뺐습니다. 확정하려면 저장해 주세요.");
 }
 
-function validatePublicHistory() {
-  const invalid = state.invalidHistoryRosters.entries().next().value;
-  if (invalid) {
-    const [id, draft] = invalid;
-    const title = state.historyRecords.find((event) => event.id === id)?.title;
-    throw new Error(title ? `${title} · ${draft.message}` : draft.message);
-  }
-  const serialized = JSON.stringify(state.history.events.map(({ photoId, ...event }) => event));
+function validatePublicHistory(history) {
+  const serialized = JSON.stringify(history.events.map(({ photoId, ...event }) => event));
   if (/\b\d{7,}\b/.test(serialized)) throw new Error("7자리 이상 이어진 숫자가 있습니다. 연락처나 계좌번호인지 확인해 주세요.");
   if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(serialized)) throw new Error("이메일 주소는 지난 기록에 공개하지 않습니다.");
   if (/(계좌번호|은행계좌|연락처|전화번호)/.test(serialized)) throw new Error("개인정보로 보이는 문구가 있습니다. 공개용 내용만 남겨 주세요.");
-  state.history.events.forEach((event) => {
+  history.events.forEach((event) => {
     if (!event.id || !event.date || !event.title || !event.venue || !event.summary) throw new Error("필수 항목을 모두 입력해 주세요.");
     const attendees = Number(event.attendees);
     if (event.attendees !== undefined && (!Number.isInteger(attendees) || attendees < 0 || attendees > 999)) {
@@ -1537,11 +1510,11 @@ function archivePhotoIds(history) {
   return new Set((history?.events || []).map((event) => event.photoId).filter((id) => /^[a-zA-Z0-9]{20}$/.test(id || "")));
 }
 
-function writeHistory() {
-  const current = archivePhotoIds(state.history);
+function writeHistory(history) {
+  const current = archivePhotoIds(history);
   const previous = archivePhotoIds(JSON.parse(state.remotePayloads.history));
   const uploads = [...state.historyUploads].filter(([id]) => current.has(id));
-  return writePayload("history", state.history, (transaction) => {
+  return writePayload("history", history, (transaction) => {
     for (const [id, { jpeg }] of uploads) {
       transaction.set(doc(db, "historyPhotos", id), { jpeg, updatedAt: serverTimestamp() });
     }
@@ -1557,12 +1530,17 @@ async function saveHistory(event) {
   let saved = false;
   try {
     collectHistoryForm();
-    validatePublicHistory();
-    state.history.events.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const history = {
+      ...state.history,
+      events: state.history.events.map(({ publicParticipants, ...event }) => event),
+    };
+    validatePublicHistory(history);
+    history.events.sort((a, b) => String(a.date).localeCompare(String(b.date)));
     setBusy(elements.historyForm, true);
     updateDirtyStatus();
-    await writeHistory();
-    state.savedHistory = clone(state.history);
+    await writeHistory(history);
+    state.history = history;
+    state.savedHistory = clone(history);
     state.historyDirty = false;
     state.historyUploads.clear();
     saved = true;
@@ -1641,7 +1619,6 @@ function showLogin() {
   state.eventsDirty = false;
   state.historyDirty = false;
   state.historyRecords = [];
-  state.invalidHistoryRosters.clear();
   state.historyUploads.clear();
   clearHistoryPhotoPreview();
   state.remotePayloads = { events: null, history: null };
@@ -1663,7 +1640,6 @@ function markHistoryDirty() {
 }
 
 function markHistoryFieldDirty(event) {
-  if (event.target.name === "publicRoster") event.target.setCustomValidity("");
   if (event.target !== elements.historyPhotoFile) markHistoryDirty();
 }
 

@@ -6,6 +6,16 @@ const tiers = [
   { minimum: 20, key: "diamond", label: "다이아" },
 ];
 
+const nameSegmenter = new Intl.Segmenter("ko", { granularity: "grapheme" });
+
+export function maskParticipantName(name) {
+  const trimmedName = String(name ?? "").trim();
+  if (!trimmedName) return "";
+
+  const lastCharacter = nameSegmenter.segment(trimmedName).containing(trimmedName.length - 1);
+  return trimmedName.slice(0, lastCharacter.index) + "*";
+}
+
 export function participationTier(count) {
   return tiers.findLast((tier) => count >= tier.minimum);
 }

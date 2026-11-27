@@ -520,6 +520,37 @@
     container.append(item);
   }
 
+  function archiveAttendanceCount(value) {
+    if (typeof value !== "number" && !(typeof value === "string" && /^\d+$/.test(value.trim()))) {
+      return null;
+    }
+    const count = Number(value);
+    return Number.isInteger(count) && count >= 0 && count <= 999 ? count : null;
+  }
+
+  function appendArchiveParticipants(container, count) {
+    if (!count) return;
+
+    const details = document.createElement("details");
+    details.className = "archive-participants";
+    const summary = document.createElement("summary");
+    summary.textContent = `참가자 목록 · ${count}명`;
+    const list = document.createElement("ul");
+    // The public archive supplies only a headcount. These labels have no link to application records.
+    details.addEventListener("toggle", () => {
+      if (!details.open || list.childElementCount) return;
+      const rows = document.createDocumentFragment();
+      for (let index = 1; index <= count; index += 1) {
+        const item = document.createElement("li");
+        item.textContent = `참가자 ${String(index).padStart(2, "0")}`;
+        rows.append(item);
+      }
+      list.append(rows);
+    });
+    details.append(summary, list);
+    container.append(details);
+  }
+
   function renderHistory(history) {
     const events = Array.isArray(history?.events) ? history.events : [];
     elements.archiveList.replaceChildren();
@@ -536,8 +567,11 @@
 
     const sorted = [...events].sort((a, b) => String(a.date).localeCompare(String(b.date)));
     const fragment = document.createDocumentFragment();
+    let attendance = 0;
 
     sorted.forEach((event, index) => {
+      const count = archiveAttendanceCount(event.attendees);
+      attendance += count ?? 0;
       const article = document.createElement("article");
       article.className = "archive-entry";
 
@@ -567,7 +601,7 @@
       const meta = document.createElement("div");
       meta.className = "archive-entry__meta";
       appendArchiveMeta(meta, "VENUE", event.venue);
-      appendArchiveMeta(meta, "ATTENDANCE", Number.isFinite(Number(event.attendees)) ? `${Number(event.attendees)}명` : "");
+      appendArchiveMeta(meta, "ATTENDANCE", count === null ? "" : `${count}명`);
       if (meta.childElementCount > 0) body.append(meta);
 
       if (Array.isArray(event.highlights) && event.highlights.length > 0) {
@@ -588,15 +622,12 @@
         body.append(learning);
       }
 
+      appendArchiveParticipants(body, count);
       article.append(number, date, body);
       fragment.append(article);
     });
 
     elements.archiveList.append(fragment);
-    const attendance = sorted.reduce((sum, event) => {
-      const value = Number(event.attendees);
-      return Number.isFinite(value) ? sum + value : sum;
-    }, 0);
     elements.archiveCount.textContent = `${sorted.length}회`;
     elements.archiveAttendance.textContent = attendance > 0 ? `${attendance}명` : "집계 전";
     if (history.sourceNote) elements.archiveSourceNote.textContent = history.sourceNote;

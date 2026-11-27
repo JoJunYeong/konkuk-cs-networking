@@ -20,6 +20,10 @@ export function participationTier(count) {
   return tiers.findLast((tier) => count >= tier.minimum);
 }
 
+export function isParticipationTierLabel(label) {
+  return tiers.some((tier) => tier.label === label);
+}
+
 export function participantKey(registration) {
   const phone = [registration.phoneDigits, registration.phone]
     .map((value) => String(value ?? "").replace(/\D/g, "").replace(/^82(?=1\d{8,9}$)/, "0"))

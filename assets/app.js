@@ -528,21 +528,25 @@
     return Number.isInteger(count) && count >= 0 && count <= 999 ? count : null;
   }
 
-  function appendArchiveParticipants(container, count) {
-    if (!count) return;
+  function appendArchiveParticipants(container, participants) {
+    if (!participants.length) return;
 
     const details = document.createElement("details");
     details.className = "archive-participants";
     const summary = document.createElement("summary");
-    summary.textContent = `참가자 목록 · ${count}명`;
+    summary.textContent = `공개 참가자 목록 · ${participants.length}명`;
     const list = document.createElement("ul");
-    // The public archive supplies only a headcount. These labels have no link to application records.
     details.addEventListener("toggle", () => {
       if (!details.open || list.childElementCount) return;
       const rows = document.createDocumentFragment();
-      for (let index = 1; index <= count; index += 1) {
+      for (const { maskedName, tier } of participants) {
         const item = document.createElement("li");
-        item.textContent = `참가자 ${String(index).padStart(2, "0")}`;
+        const name = document.createElement("strong");
+        name.textContent = maskedName;
+        const rank = document.createElement("span");
+        rank.className = "archive-participants__tier";
+        rank.textContent = tier;
+        item.append(name, rank);
         rows.append(item);
       }
       list.append(rows);
@@ -551,8 +555,11 @@
     container.append(details);
   }
 
-  function renderHistory(history) {
+  async function renderHistory(history) {
     const events = Array.isArray(history?.events) ? history.events : [];
+    const { publicArchiveRoster } = events.some((event) => event.publicParticipants?.length)
+      ? await import("./archive-roster.js?v=20261127-archive-rank").catch(() => ({}))
+      : {};
     elements.archiveList.replaceChildren();
 
     if (events.length === 0) {
@@ -622,7 +629,7 @@
         body.append(learning);
       }
 
-      appendArchiveParticipants(body, count);
+      if (publicArchiveRoster) appendArchiveParticipants(body, publicArchiveRoster(event.publicParticipants));
       article.append(number, date, body);
       fragment.append(article);
     });
@@ -635,14 +642,14 @@
 
   async function loadHistory() {
     if (state.managedHistory) {
-      renderHistory(state.managedHistory);
+      await renderHistory(state.managedHistory);
       return;
     }
 
     try {
       const response = await fetch("./data/history.json", { cache: "no-store", signal: typeof AbortSignal.timeout === "function" ? AbortSignal.timeout(6000) : undefined });
       if (!response.ok) throw new Error(`history_${response.status}`);
-      renderHistory(await response.json());
+      await renderHistory(await response.json());
     } catch (_error) {
       elements.archiveList.replaceChildren();
       const error = document.createElement("p");

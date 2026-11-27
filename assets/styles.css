@@ -254,8 +254,10 @@ h1, h2, h3 { font-weight: 750; line-height: 1.35; letter-spacing: -.045em; text-
 .archive-entry__learning { font-size: 11px; color: var(--muted); margin-top: 12px; }
 .archive-participants { margin-top: 14px; max-width: 360px; }
 .archive-participants summary { color: var(--accent); font-size: 12px; font-weight: 650; cursor: pointer; }
-.archive-participants ul { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1.75rem; gap: .375rem; max-height: 10.25rem; overflow-y: auto; list-style: none; padding: 0; margin-top: 8px; }
-.archive-participants li { background: var(--paper); border-radius: 6px; padding: 5px 8px; font-size: 11px; }
+.archive-participants ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr)); grid-auto-rows: minmax(1.75rem, auto); gap: .375rem; max-height: 10.25rem; overflow-y: auto; list-style: none; padding: 0; margin-top: 8px; }
+.archive-participants li { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: var(--paper); border-radius: 6px; padding: 5px 8px; font-size: 11px; }
+.archive-participants strong { min-width: 0; overflow-wrap: anywhere; }
+.archive-participants__tier { flex: none; border-radius: 1rem; padding: 2px 6px; background: var(--accent-soft); color: var(--ink); font-weight: 650; }
 .archive__source { border-top: 1px solid var(--line); padding-top: 20px; font-size: 10px; color: #7d8c81; }
 .faq { background: var(--paper); }
 .faq__grid { display: grid; grid-template-columns: .65fr 1.4fr; gap: 70px; }

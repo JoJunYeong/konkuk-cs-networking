@@ -21,7 +21,7 @@ import {
   serverTimestamp,
   Timestamp,
 } from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
-import { automaticArchiveRecord, mergeArchiveRecords, prepareArchivePhoto } from "./admin-archive.js?v=20261127-archive";
+import { automaticArchiveRecord, mergeArchiveRecords, prepareArchivePhoto } from "./admin-archive.js?v=20261127-rounds";
 import { parseArchiveRoster, publicArchiveRoster } from "./archive-roster.js?v=20261127-archive-rank";
 import {
   maskParticipantName,

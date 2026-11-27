@@ -27,7 +27,7 @@
     <script src="./config/firebase.config.js?v=20260907-meet"></script>
     <script src="./assets/registration-time.js?v=20260908-countdown"></script>
     <script src="./assets/registration-fees.js?v=20260907-fees"></script>
-    <script defer src="./assets/app.js?v=20261127-archive-rank"></script>
+    <script type="module" src="./assets/app.js?v=20261127-rounds"></script>
   </head>
   <body>
     <a class="skip-link" href="#main">본문으로 건너뛰기</a>
@@ -168,15 +168,14 @@
         </div>
       </section>
 
-      <section class="quarter-switcher" aria-labelledby="quarter-heading">
+      <section class="quarter-switcher" id="quarter-switcher" aria-labelledby="quarter-heading" hidden>
         <div class="page-shell">
           <div class="section-heading section-heading--inline">
             <div>
-              <h2 id="quarter-heading">회차별 일정</h2>
+              <h2 id="quarter-heading">예정된 모임</h2>
             </div>
-            <p>회차를 누르면 상세 일정이 바뀝니다.</p>
           </div>
-          <div class="quarter-tabs" id="quarter-tabs" role="group" aria-label="행사 회차 선택"></div>
+          <div class="quarter-tabs" id="quarter-tabs" role="group" aria-label="예정된 모임 선택"></div>
         </div>
       </section>
 

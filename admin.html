@@ -12,7 +12,7 @@
     <script src="./config/firebase.config.js?v=20260907-meet"></script>
     <script src="./assets/registration-time.js?v=20260908-countdown"></script>
     <script src="./assets/registration-fees.js?v=20260907-fees"></script>
-    <script type="module" src="./assets/admin.js?v=20261127-rounds"></script>
+    <script type="module" src="./assets/admin.js?v=20261127-roster-removal"></script>
   </head>
   <body>
     <a class="skip-link" href="#admin-main">본문으로 건너뛰기</a>
@@ -169,11 +169,6 @@
           <div class="record-toolbar editor-card"><label><span>지난 모임 선택</span><select id="history-select"></select></label><div><button class="admin-button" id="add-history" type="button">+ 기록 추가</button><button class="admin-button admin-button--danger" id="delete-history" type="button">기록 삭제</button></div></div>
           <form id="history-form" class="editor-form" novalidate>
             <section class="editor-card"><h2>지난 모임 기록</h2><input name="id" type="hidden" /><div class="form-grid form-grid--three"><label><span>회차</span><input name="sequence" type="number" min="1" required /></label><label><span>날짜</span><input name="date" type="date" required /></label><label><span>실제 참여 인원</span><input name="attendees" type="number" min="0" max="999" placeholder="집계 전" /></label></div><label><span>행사 제목</span><input name="title" required /></label><label><span>장소</span><input name="venue" required /></label><label><span>모임 설명</span><textarea name="summary" rows="3" required></textarea></label><label><span>주요 순서</span><input name="highlights" placeholder="자기소개, 선배 이야기, 자유 대화" /></label><label><span>기록에 남길 내용</span><textarea name="learning" rows="3"></textarea></label><p class="field-note">사이트에 공개됩니다. 참가자 이름·연락처·계좌번호는 적지 마세요.</p></section>
-            <section class="editor-card" aria-labelledby="public-roster-heading">
-              <h2 id="public-roster-heading">공개 참가자 명단</h2>
-              <label><span>웹 공개에 동의한 참가자의 이름과 랭크</span><textarea name="publicRoster" rows="4" autocomplete="off" spellcheck="false" aria-describedby="public-roster-help"></textarea></label>
-              <p id="public-roster-help" class="field-note">한 줄에 이름과 랭크를 탭으로 구분해 붙여넣으세요. 저장할 때 이름의 마지막 글자를 *로 바꿉니다. 랭크는 브론즈, 실버, 골드, 플래티넘, 다이아 중 하나입니다.</p>
-            </section>
             <section class="editor-card" aria-labelledby="history-photo-heading">
               <h2 id="history-photo-heading">대표 사진</h2>
               <img id="history-photo-preview" class="history-photo-preview" alt="지난 모임 대표 사진 미리보기" hidden />

@@ -1,4 +1,3 @@
-import { publicArchiveRoster } from "./archive-roster.js?v=20261127-archive-rank";
 import {
   isExampleRound, mergeArchiveRecords, publicRegistrationCount, roundEnd, roundLabel, scheduledRounds,
 } from "./archive-rounds.js?v=20261127-rounds";
@@ -549,33 +548,6 @@ import {
     return Number.isInteger(count) && count >= 0 && count <= 999 ? count : null;
   }
 
-  function appendArchiveParticipants(container, participants) {
-    if (!participants.length) return;
-
-    const details = document.createElement("details");
-    details.className = "archive-participants";
-    const summary = document.createElement("summary");
-    summary.textContent = `공개 참가자 목록 · ${participants.length}명`;
-    const list = document.createElement("ul");
-    details.addEventListener("toggle", () => {
-      if (!details.open || list.childElementCount) return;
-      const rows = document.createDocumentFragment();
-      for (const { maskedName, tier } of participants) {
-        const item = document.createElement("li");
-        const name = document.createElement("strong");
-        name.textContent = maskedName;
-        const rank = document.createElement("span");
-        rank.className = "archive-participants__tier";
-        rank.textContent = tier;
-        item.append(name, rank);
-        rows.append(item);
-      }
-      list.append(rows);
-    });
-    details.append(summary, list);
-    container.append(details);
-  }
-
   function linkArchiveRound(title, meta, summary, eventId) {
     const round = config.events.find((event) => event.id === eventId && !isExampleRound(event));
     if (!round) return;
@@ -671,7 +643,6 @@ import {
         body.append(learning);
       }
 
-      appendArchiveParticipants(body, publicArchiveRoster(event.publicParticipants));
       linkArchiveRound(title, meta, summary, event.id);
       article.append(number, date, body);
       fragment.append(article);
@@ -1230,6 +1201,7 @@ import {
     wrapper.append(label, control);
     if (field.name === "participantType") {
       const fee = document.createElement("small");
+      fee.className = "field__hint";
       fee.id = "participant-fee";
       fee.setAttribute("aria-live", "polite");
       control.setAttribute("aria-describedby", `participant-fee error-${field.name}`);
